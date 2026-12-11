@@ -8,6 +8,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -17,7 +18,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"bytes"
 	"strconv"
 	"strings"
 	"time"
@@ -58,7 +58,6 @@ type Server struct {
 	mux     *http.ServeMux
 	done    chan struct{}
 }
-
 
 // New creates a server for the given listening port.
 func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
