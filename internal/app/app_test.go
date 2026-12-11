@@ -120,7 +120,7 @@ func TestChatIDAndDisplayable(t *testing.T) {
 	}
 	if !needsDecryption(&line.Message{ContentType: contentText, Chunks: []string{"a"}}) ||
 		needsDecryption(&line.Message{ContentType: contentText, Text: "plain"}) ||
-		needsDecryption(&line.Message{ContentType: contentImage, Chunks: []string{"a"}}) {
+		needsDecryption(&line.Message{ContentType: contentSticker, Chunks: []string{"a"}}) {
 		t.Error("needsDecryption")
 	}
 	if toTypeFor("c1") != 2 || toTypeFor("r1") != 1 || toTypeFor("u1") != 0 || toTypeFor("") != 0 {

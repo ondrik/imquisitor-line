@@ -296,7 +296,8 @@ func messageTime(msg *line.Message) int64 {
 // convertMessage decrypts a LINE message if needed and converts it for the UI.
 func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.Message, chatID, self string) Message {
 	body, failed := msg.Text, false
-	if msg.ContentType == contentText || msg.ContentType == contentLocation {
+	switch msg.ContentType {
+	case contentText, contentLocation, contentImage, contentVideo:
 		body, failed = a.decryptBody(ctx, mgr, msg, chatID)
 	}
 	text, placeholder := messageText(msg, body, failed)
@@ -308,6 +309,10 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 		Time:        messageTime(msg),
 		Text:        text,
 		Placeholder: placeholder,
+	}
+	if msg.ContentType == contentImage || msg.ContentType == contentVideo {
+		// Media keys may be in the decrypted body or in the metadata.
+		m.Media = a.mediaInfoFor(msg, body)
 	}
 	if m.FromMe {
 		m.SenderName = "You"

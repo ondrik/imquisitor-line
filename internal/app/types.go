@@ -54,6 +54,8 @@ type Message struct {
 	// Placeholder marks text that stands in for content the UI can't show,
 	// like "[Sticker]" or "[Could not decrypt]".
 	Placeholder bool `json:"placeholder,omitempty"`
+	// Media is set for pictures and videos, served by /api/media/{id}.
+	Media *MediaInfo `json:"media,omitempty"`
 }
 
 // Event types pushed to the browser.

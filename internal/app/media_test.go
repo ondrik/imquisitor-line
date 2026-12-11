@@ -1,0 +1,96 @@
+package app
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"encoding/base64"
+	"io"
+	"testing"
+
+	"golang.org/x/crypto/hkdf"
+
+	"github.com/beeper/line/pkg/line"
+)
+
+// encryptMedia is the inverse of decryptMedia (as LINE / the connector encrypt).
+func encryptMedia(t *testing.T, plain, km []byte) []byte {
+	derived := make([]byte, 76)
+	if _, err := io.ReadFull(hkdf.New(sha256.New, km, nil, []byte("FileEncryption")), derived); err != nil {
+		t.Fatal(err)
+	}
+	block, _ := aes.NewCipher(derived[:32])
+	counter := make([]byte, 16)
+	copy(counter, derived[64:76])
+	out := make([]byte, len(plain), len(plain)+32)
+	cipher.NewCTR(block, counter).XORKeyStream(out, plain)
+	return append(out, make([]byte, 32)...) // HMAC is not checked
+}
+
+func TestDecryptMedia(t *testing.T) {
+	km := bytes.Repeat([]byte{7}, 32)
+	plain := []byte("\xff\xd8\xff\xe0 fake jpeg")
+	got, err := decryptMedia(encryptMedia(t, plain, km), base64.StdEncoding.EncodeToString(km))
+	if err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("decryptMedia = %q, %v", got, err)
+	}
+	if _, err := decryptMedia([]byte("short"), base64.StdEncoding.EncodeToString(km)); err == nil {
+		t.Error("short data accepted")
+	}
+}
+
+func TestMediaKeys(t *testing.T) {
+	keys, enc, err := mediaKeys(`{"keyMaterial":"a","OID":"x"}`, map[string]string{"ENC_KM": "b"})
+	if err != nil || !enc || len(keys) != 2 || keys[0] != "a" || keys[1] != "b" {
+		t.Errorf("keys = %v %v %v", keys, enc, err)
+	}
+	if keys, enc, err := mediaKeys("", nil); err != nil || enc || keys != nil {
+		t.Errorf("plain media = %v %v %v", keys, enc, err)
+	}
+	if _, _, err := mediaKeys(`{"keyMaterial":""}`, nil); err == nil {
+		t.Error("declared but empty key accepted")
+	}
+}
+
+func TestMediaInfoFor(t *testing.T) {
+	a := &App{media: newMediaStore()}
+	img := &line.Message{ID: "100", ContentType: contentImage, ContentMetadata: map[string]string{
+		"OID": "oid1", "MEDIA_CONTENT_INFO": `{"width":640,"height":480,"extension":"png"}`}}
+	info := a.mediaInfoFor(img, `{"keyMaterial":"k"}`)
+	if info == nil || info.Kind != "image" || info.Width != 640 || info.Preview {
+		t.Fatalf("image info = %+v", info)
+	}
+	ref := a.media.ref("100")
+	if ref.oid != "oid1" || ref.sid != "emi" || ref.plain || ref.mime != "image/png" || !ref.encrypted {
+		t.Errorf("image ref = %+v", ref)
+	}
+	vid := &line.Message{ID: "101", ContentType: contentVideo, ContentMetadata: map[string]string{"DURATION": "4000"}}
+	info = a.mediaInfoFor(vid, "")
+	if info == nil || info.Kind != "video" || !info.Preview || info.Duration != 4000 {
+		t.Fatalf("video info = %+v", info)
+	}
+	if ref := a.media.ref("101"); !ref.plain || ref.sid != "m" || ref.oid != "101" || ref.encrypted {
+		t.Errorf("plain video ref = %+v", ref)
+	}
+	if a.mediaInfoFor(&line.Message{ID: "102", ContentType: contentText}, "") != nil {
+		t.Error("text got media")
+	}
+}
+
+func TestMediaCacheEviction(t *testing.T) {
+	s := newMediaStore()
+	big := make([]byte, maxMediaCacheBytes/4)
+	for i := range 5 {
+		s.store(string(rune('a'+i)), cachedMedia{data: big})
+	}
+	if _, ok := s.cached("a"); ok {
+		t.Error("oldest entry not evicted")
+	}
+	if _, ok := s.cached("e"); !ok {
+		t.Error("newest entry missing")
+	}
+	if s.bytes > maxMediaCacheBytes {
+		t.Errorf("cache holds %d bytes", s.bytes)
+	}
+}

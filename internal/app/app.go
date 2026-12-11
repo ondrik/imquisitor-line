@@ -64,6 +64,8 @@ type App struct {
 
 	avatarMu    sync.Mutex
 	avatarCache map[string]avatar
+
+	media *mediaStore
 }
 
 type chatEntry struct {
@@ -107,6 +109,7 @@ func New(st *store.Store, log zerolog.Logger) (*App, error) {
 		peerKeys:    make(map[string]peerKey),
 		sentReqSeqs: make(map[int]time.Time),
 		avatarCache: make(map[string]avatar),
+		media:       newMediaStore(),
 	}
 	if sess.LoggedIn() {
 		a.startRun()
@@ -293,6 +296,7 @@ func (a *App) sessionEnded(cause error) {
 func (a *App) resetChats() {
 	a.mu.Lock()
 	a.chats = make(map[string]*chatEntry)
+	a.media.reset()
 	a.contacts = make(map[string]contact)
 	a.mu.Unlock()
 	a.keyMu.Lock()

@@ -110,9 +110,14 @@ func isDisplayable(msg *line.Message) bool {
 }
 
 // needsDecryption reports whether the text of a message is worth decrypting.
-// Media content stays a placeholder, so its payload isn't decrypted.
+// Pictures and videos carry their media key in the encrypted payload.
 func needsDecryption(msg *line.Message) bool {
-	return len(msg.Chunks) > 0 && (msg.ContentType == contentText || msg.ContentType == contentLocation) &&
+	switch msg.ContentType {
+	case contentText, contentLocation, contentImage, contentVideo:
+	default:
+		return false
+	}
+	return len(msg.Chunks) > 0 &&
 		(msg.Text == "" || strings.TrimSpace(msg.Text) == lineDecryptFallbackText)
 }
 

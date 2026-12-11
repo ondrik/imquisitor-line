@@ -1,0 +1,350 @@
+package app
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+
+	"golang.org/x/crypto/hkdf"
+
+	"github.com/beeper/line/pkg/line"
+)
+
+const (
+	maxMediaRefs       = 5000
+	maxMediaCacheBytes = 200 << 20
+	maxMediaItemBytes  = 100 << 20
+)
+
+// ErrUnknownMedia means the message has no picture or video to serve.
+var ErrUnknownMedia = errors.New("unknown media")
+
+// MediaInfo describes a picture or video the UI can load from /api/media/{id}.
+type MediaInfo struct {
+	Kind     string `json:"kind"` // "image" or "video"
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Duration int    `json:"duration,omitempty"` // milliseconds
+	// Preview is true when /api/media/{id}/preview serves a still image
+	// (videos only).
+	Preview bool `json:"preview,omitempty"`
+}
+
+// mediaRef holds what is needed to download and decrypt one media message.
+// It mirrors beeper/line pkg/connector/handlers (image.go, video.go).
+type mediaRef struct {
+	kind       string
+	msgID      string
+	oid        string
+	sid        string
+	publicPath string
+	plain      bool
+	opts       line.OBSDownloadOptions
+	keys       []string // E2EE key material candidates
+	encrypted  bool
+	mime       string
+}
+
+type mediaStore struct {
+	mu    sync.Mutex
+	refs  map[string]*mediaRef
+	cache map[string]cachedMedia
+	order []string
+	bytes int
+}
+
+type cachedMedia struct {
+	data []byte
+	mime string
+}
+
+func newMediaStore() *mediaStore {
+	return &mediaStore{refs: make(map[string]*mediaRef), cache: make(map[string]cachedMedia)}
+}
+
+func (s *mediaStore) put(ref *mediaRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.refs) >= maxMediaRefs {
+		clear(s.refs)
+	}
+	s.refs[ref.msgID] = ref
+}
+
+func (s *mediaStore) ref(id string) *mediaRef {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refs[id]
+}
+
+func (s *mediaStore) cached(key string) (cachedMedia, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.cache[key]
+	return c, ok
+}
+
+func (s *mediaStore) store(key string, c cachedMedia) {
+	if len(c.data) > maxMediaCacheBytes/4 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.cache[key]; ok {
+		return
+	}
+	for s.bytes+len(c.data) > maxMediaCacheBytes && len(s.order) > 0 {
+		old := s.order[0]
+		s.order = s.order[1:]
+		s.bytes -= len(s.cache[old].data)
+		delete(s.cache, old)
+	}
+	s.cache[key] = c
+	s.order = append(s.order, key)
+	s.bytes += len(c.data)
+}
+
+func (s *mediaStore) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.refs)
+	clear(s.cache)
+	s.order, s.bytes = nil, 0
+}
+
+// mediaInfoFor registers a picture or video message for download and returns
+// what the UI needs to show it, or nil for other content.
+func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
+	md := msg.ContentMetadata
+	var ref *mediaRef
+	info := &MediaInfo{}
+	switch msg.ContentType {
+	case contentImage:
+		ref = &mediaRef{kind: "image", msgID: msg.ID, sid: "emi"}
+		switch {
+		case md["DOWNLOAD_URL"] != "":
+			ref.publicPath, ref.sid = md["DOWNLOAD_URL"], ""
+		case md["OID"] != "":
+			ref.oid = md["OID"]
+		default:
+			ref.oid, ref.plain, ref.sid = msg.ID, true, "m"
+		}
+		ref.mime = imageMimeFromMetadata(md)
+		info.Kind = "image"
+		info.Width, info.Height = mediaDimensions(md["MEDIA_CONTENT_INFO"])
+	case contentVideo:
+		ref = &mediaRef{kind: "video", msgID: msg.ID, sid: "emv", oid: md["OID"], mime: "video/mp4"}
+		if ref.oid == "" && strings.Contains(body, "OID") {
+			var p struct {
+				OID string `json:"OID"`
+			}
+			if json.Unmarshal([]byte(body), &p) == nil {
+				ref.oid = p.OID
+			}
+		}
+		if ref.oid == "" {
+			ref.oid, ref.plain, ref.sid = msg.ID, true, "m"
+		}
+		if strings.HasSuffix(strings.ToLower(videoFileName(md, body)), ".webm") {
+			ref.mime = "video/webm"
+		}
+		info.Kind, info.Preview = "video", true
+		info.Width, info.Height = mediaDimensions(md["MEDIA_CONTENT_INFO"])
+		info.Duration, _ = strconv.Atoi(md["DURATION"])
+	default:
+		return nil
+	}
+	if ref.publicPath == "" && ref.oid == "" {
+		return nil
+	}
+	ref.opts = line.OBSDownloadOptions{OBSPop: md["OBS_POP"]}
+	if ref.plain && mediaCategory(md) == "original" {
+		ref.opts.TID = "original"
+	}
+	keys, encrypted, err := mediaKeys(body, md)
+	if err != nil {
+		return nil
+	}
+	ref.keys, ref.encrypted = keys, encrypted
+	a.media.put(ref)
+	return info
+}
+
+// Media downloads (or returns from the cache) a picture or video, or the
+// still preview of a video.
+func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error) {
+	ref := a.media.ref(msgID)
+	if ref == nil || (preview && ref.kind != "video") {
+		return nil, "", ErrUnknownMedia
+	}
+	key := msgID
+	if preview {
+		key += "/preview"
+	}
+	if c, ok := a.media.cached(key); ok {
+		return c.data, c.mime, nil
+	}
+
+	oid, opts, mime := ref.oid, ref.opts, ref.mime
+	if preview {
+		mime = "image/jpeg"
+		if ref.plain {
+			opts.TID = "preview"
+		} else {
+			oid += "__ud-preview"
+		}
+	}
+	talkMeta := ref.msgID
+	if ref.plain {
+		talkMeta = ""
+	}
+	data, err := callResult(a, ctx, func(c *line.Client) ([]byte, error) {
+		if ref.publicPath != "" {
+			return c.DownloadOBSPublicResource(ctx, ref.publicPath)
+		}
+		return c.DownloadOBSWithSIDOptions(ctx, oid, talkMeta, ref.sid, opts)
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("download %s: %w", ref.kind, err)
+	}
+	if len(data) > maxMediaItemBytes {
+		return nil, "", fmt.Errorf("%s is too large (%d MB)", ref.kind, len(data)>>20)
+	}
+	if ref.encrypted {
+		var errs []error
+		var plain []byte
+		for _, k := range ref.keys {
+			if plain, err = decryptMedia(data, k); err == nil {
+				break
+			}
+			errs = append(errs, err)
+		}
+		if plain == nil {
+			return nil, "", fmt.Errorf("decrypt %s: %w", ref.kind, errors.Join(errs...))
+		}
+		data = plain
+	}
+	if sniffed := http.DetectContentType(data); strings.HasPrefix(sniffed, "image/") ||
+		(strings.HasPrefix(sniffed, "video/") && !preview) {
+		mime = sniffed
+	}
+	a.media.store(key, cachedMedia{data: data, mime: mime})
+	return data, mime, nil
+}
+
+// mediaKeys returns the E2EE key material candidates of a media message
+// (decrypted body "keyMaterial", then metadata ENC_KM), as the connector does.
+func mediaKeys(body string, md map[string]string) (keys []string, encrypted bool, err error) {
+	var bodyKey string
+	declared := false
+	if strings.Contains(body, "keyMaterial") {
+		var p map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			return nil, false, err
+		}
+		if raw, ok := p["keyMaterial"]; ok {
+			declared = true
+			if err := json.Unmarshal(raw, &bodyKey); err != nil {
+				return nil, false, err
+			}
+		}
+	}
+	if bodyKey != "" {
+		keys = append(keys, bodyKey)
+	}
+	encKM, mdDeclared := md["ENC_KM"]
+	if encKM != "" && encKM != bodyKey {
+		keys = append(keys, encKM)
+	}
+	if len(keys) == 0 {
+		if declared || mdDeclared {
+			return nil, true, errors.New("encrypted media has no usable key")
+		}
+		return nil, false, nil
+	}
+	return keys, true, nil
+}
+
+// decryptMedia decrypts LINE E2EE media: HKDF-SHA256(keyMaterial,
+// info "FileEncryption") gives encKey(32) | macKey(32) | nonce(12); the data
+// is AES-256-CTR followed by a 32-byte HMAC.
+func decryptMedia(data []byte, keyMaterialB64 string) ([]byte, error) {
+	km, err := base64.StdEncoding.DecodeString(keyMaterialB64)
+	if err != nil {
+		return nil, fmt.Errorf("key material: %w", err)
+	}
+	derived := make([]byte, 76)
+	if _, err := io.ReadFull(hkdf.New(sha256.New, km, nil, []byte("FileEncryption")), derived); err != nil {
+		return nil, err
+	}
+	if len(data) < 32 {
+		return nil, errors.New("encrypted media too short")
+	}
+	block, err := aes.NewCipher(derived[:32])
+	if err != nil {
+		return nil, err
+	}
+	counter := make([]byte, 16)
+	copy(counter, derived[64:76])
+	out := make([]byte, len(data)-32)
+	cipher.NewCTR(block, counter).XORKeyStream(out, data[:len(data)-32])
+	return out, nil
+}
+
+func mediaCategory(md map[string]string) string {
+	var info struct {
+		Category string `json:"category"`
+	}
+	_ = json.Unmarshal([]byte(md["MEDIA_CONTENT_INFO"]), &info)
+	return info.Category
+}
+
+func mediaDimensions(raw string) (w, h int) {
+	var info struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	if json.Unmarshal([]byte(raw), &info) == nil && info.Width > 0 && info.Height > 0 {
+		return info.Width, info.Height
+	}
+	return 0, 0
+}
+
+func imageMimeFromMetadata(md map[string]string) string {
+	var info struct {
+		Extension string `json:"extension"`
+	}
+	_ = json.Unmarshal([]byte(md["MEDIA_CONTENT_INFO"]), &info)
+	switch strings.ToLower(info.Extension) {
+	case "png":
+		return "image/png"
+	case "gif":
+		return "image/gif"
+	case "webp":
+		return "image/webp"
+	}
+	return "image/jpeg"
+}
+
+func videoFileName(md map[string]string, body string) string {
+	if n := md["FILE_NAME"]; n != "" {
+		return n
+	}
+	var p struct {
+		FileName string `json:"fileName"`
+	}
+	if strings.Contains(body, "fileName") && json.Unmarshal([]byte(body), &p) == nil {
+		return p.FileName
+	}
+	return ""
+}

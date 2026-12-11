@@ -30,7 +30,9 @@ type fakeBackend struct {
 func (f *fakeBackend) Status() app.Status {
 	return app.Status{Login: app.LoginState{Step: app.StepIdle}, Title: "LINE"}
 }
-func (f *fakeBackend) Chats() []app.Chat { return []app.Chat{{ID: "u1", Name: "Alice"}} }
+func (f *fakeBackend) Chats() []app.Chat {
+	return []app.Chat{{ID: "u1", Name: "Alice"}, {ID: "u1_x-y:z", Name: "Odd ID"}}
+}
 func (f *fakeBackend) Messages(context.Context, string) ([]app.Message, error) {
 	return []app.Message{{ID: "m1", Text: "hi"}}, nil
 }
@@ -43,6 +45,12 @@ func (f *fakeBackend) Send(_ context.Context, chat, text string) (*app.Message, 
 func (f *fakeBackend) MarkRead(context.Context, string) error { return nil }
 func (f *fakeBackend) Avatar(context.Context, string) ([]byte, string, error) {
 	return nil, "", io.EOF
+}
+func (f *fakeBackend) Media(_ context.Context, id string, _ bool) ([]byte, string, error) {
+	if id != "m1" {
+		return nil, "", app.ErrUnknownMedia
+	}
+	return []byte("0123456789"), "video/mp4", nil
 }
 func (f *fakeBackend) StartQRLogin() error                  { return nil }
 func (f *fakeBackend) StartEmailLogin(string, string) error { return nil }
@@ -248,5 +256,36 @@ func TestEventStream(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no event received")
 		}
+	}
+}
+
+func TestKnownChatWithUnusualID(t *testing.T) {
+	s, _ := newTestServer()
+	rec := do(s, http.MethodGet, "/api/chats/u1_x-y%3Az/messages", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK {
+		t.Errorf("known chat with unusual id: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(s, http.MethodGet, "/api/chats/u2/messages", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown chat: %d", rec.Code)
+	}
+}
+
+func TestMediaRange(t *testing.T) {
+	s, _ := newTestServer()
+	rec := do(s, http.MethodGet, "/api/media/m1", "127.0.0.1:29999", func(r *http.Request) {
+		r.AddCookie(cookie())
+		r.Header.Set("Range", "bytes=2-4")
+	})
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "234" || rec.Header().Get("Content-Type") != "video/mp4" {
+		t.Errorf("range: %d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+	}
+	rec = do(s, http.MethodGet, "/api/media/nope", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown media: %d", rec.Code)
+	}
+	rec = do(s, http.MethodGet, "/api/media/m1", "127.0.0.1:29999", nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("media without cookie: %d", rec.Code)
 	}
 }

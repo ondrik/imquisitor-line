@@ -17,7 +17,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"regexp"
+	"bytes"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +38,7 @@ type Backend interface {
 	Send(ctx context.Context, chatID, text string) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
+	Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error)
 	StartQRLogin() error
 	StartEmailLogin(email, password string) error
 	CancelLogin()
@@ -58,7 +59,6 @@ type Server struct {
 	done    chan struct{}
 }
 
-var chatIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 
 // New creates a server for the given listening port.
 func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
@@ -81,6 +81,8 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("POST /api/chats/{id}/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/chats/{id}/read", s.handleRead)
 	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
+	s.mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
+	s.mux.HandleFunc("GET /api/media/{id}/{part}", s.handleMedia)
 	s.mux.HandleFunc("POST /api/login/qr", s.handleLoginQR)
 	s.mux.HandleFunc("POST /api/login/email", s.handleLoginEmail)
 	s.mux.HandleFunc("POST /api/login/cancel", s.handleLoginCancel)
@@ -178,7 +180,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	nonce := base64.StdEncoding.EncodeToString(nonceBytes)
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; "+
-			"img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+			"img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, strings.ReplaceAll(s.index, "{{NONCE}}", nonce))
@@ -194,11 +196,40 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) chatID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
-	if !chatIDPattern.MatchString(id) {
-		http.Error(w, "invalid chat", http.StatusBadRequest)
-		return "", false
+	// Only chats from the chat list are accepted; LINE IDs aren't always
+	// plain alphanumeric MIDs.
+	if id != "" && len(id) <= 256 {
+		for _, c := range s.backend.Chats() {
+			if c.ID == id {
+				return id, true
+			}
+		}
 	}
-	return id, true
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": "unknown chat"})
+	return "", false
+}
+
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" || len(id) > 256 {
+		http.NotFound(w, r)
+		return
+	}
+	data, contentType, err := s.backend.Media(r.Context(), id, r.PathValue("part") == "preview")
+	if err != nil {
+		if errors.Is(err, app.ErrUnknownMedia) {
+			http.NotFound(w, r)
+			return
+		}
+		s.apiError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	// ServeContent handles Range requests, which <video> needs for seeking.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {

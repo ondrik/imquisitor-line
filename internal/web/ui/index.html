@@ -91,6 +91,14 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .bubble.ph { font-style: italic; opacity: .75; }
 .bubble a { color: inherit; }
 .m .t { font-size: 10px; color: var(--fg2); flex: none; }
+.bubble.media { padding: 3px; background: transparent; line-height: 0; }
+.bubble.media img, .bubble.media video { display: block; max-width: min(360px, 100%); max-height: 360px; width: auto; height: auto;
+  border-radius: 13px; background: var(--bg3); }
+.bubble.media img { cursor: zoom-in; }
+.bubble.media .ph { line-height: normal; padding: 4px 8px; font-style: italic; opacity: .75; }
+#lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center;
+  cursor: zoom-out; z-index: 10; }
+#lightbox img { max-width: 95vw; max-height: 95vh; }
 #composer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-end; }
 #text { flex: 1; resize: none; max-height: 160px; min-height: 38px; }
 #send-error { color: var(--danger); font-size: 12px; padding: 0 14px 6px; }
@@ -327,13 +335,72 @@ function renderMessages(scroll) {
     const wrap = el("div", "m" + (m.from_me ? " me" : ""));
     if (openChat.group && !m.from_me && m.from !== lastSender) wrap.append(el("div", "sender", m.sender_name));
     lastSender = m.from;
-    const row = el("div", "row"), bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
-    if (m.placeholder) bubble.textContent = m.text; else bubble.append(linkified(m.text));
+    const row = el("div", "row");
+    let bubble;
+    if (m.media) {
+      bubble = el("div", "bubble media");
+      bubble.append(mediaEl(m));
+    } else {
+      bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
+      if (m.placeholder) bubble.textContent = m.text; else bubble.append(linkified(m.text));
+    }
     row.append(bubble, el("span", "t", fmtTime(m.time)));
     wrap.append(row);
     box.append(wrap);
   }
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// Media elements are kept across re-renders so videos keep playing and
+// images don't reload when a new message arrives.
+const mediaEls = new Map();
+function mediaEl(m) {
+  const key = m.chat + "/" + m.id;
+  let node = mediaEls.get(key);
+  if (node) return node;
+  const src = "/api/media/" + encodeURIComponent(m.id);
+  const fail = () => {
+    const ph = el("div", "ph", m.media.kind === "video" ? "[Video could not be loaded]" : "[Image could not be loaded]");
+    node.replaceWith(ph);
+    mediaEls.set(key, ph);
+  };
+  if (m.media.kind === "video") {
+    node = document.createElement("video");
+    node.controls = true;
+    node.preload = "none";
+    if (m.media.preview) node.poster = src + "/preview";
+  } else {
+    node = document.createElement("img");
+    node.loading = "lazy";
+    node.alt = "Image";
+    node.onclick = () => openLightbox(src);
+  }
+  if (m.media.width && m.media.height) {
+    node.width = m.media.width;
+    node.height = m.media.height;
+  }
+  node.onerror = fail;
+  node.onload = node.onloadedmetadata = () => {
+    const box = $("messages");
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < node.clientHeight + 60) box.scrollTop = box.scrollHeight;
+  };
+  node.src = src;
+  mediaEls.set(key, node);
+  if (mediaEls.size > 500) mediaEls.delete(mediaEls.keys().next().value);
+  return node;
+}
+
+function openLightbox(src) {
+  const lb = el("div");
+  lb.id = "lightbox";
+  const img = document.createElement("img");
+  img.src = src;
+  lb.append(img);
+  const close = () => { lb.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  lb.onclick = close;
+  document.addEventListener("keydown", onKey);
+  document.body.append(lb);
 }
 
 function chatVisible(id) {
