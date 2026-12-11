@@ -122,6 +122,12 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 
 func serve(st *store.Store, secret, url string, port int, log zerolog.Logger) error {
 	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return fmt.Errorf("port %d is already in use, probably by another imquisitor-line.\n"+
+			"  If it runs as a LaunchAgent, restart it instead of starting a second copy:\n"+
+			"    launchctl kickstart -k gui/$(id -u)/io.github.ondrik.imquisitor-line\n"+
+			"  Otherwise stop the old copy (pkill -x imquisitor-line) or use another -addr", port)
+	}
 	if err != nil {
 		return err
 	}
