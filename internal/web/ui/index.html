@@ -91,7 +91,7 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .bubble.ph { font-style: italic; opacity: .75; }
 .bubble a { color: inherit; }
 .m .t { font-size: 10px; color: var(--fg2); flex: none; }
-.bubble.media { padding: 3px; background: transparent; line-height: 0; }
+.bubble.media, .m.me .bubble.media { padding: 3px; background: transparent; line-height: 0; }
 .bubble.media img, .bubble.media video { display: block; max-width: min(360px, 100%); max-height: 360px; width: auto; height: auto;
   border-radius: 13px; background: var(--bg3); }
 .bubble.media img { cursor: zoom-in; }
@@ -99,6 +99,9 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .mediawrap { position: relative; }
 .save { position: absolute; top: 8px; right: 8px; line-height: normal; font-size: 12px; padding: 3px 9px; border-radius: 10px;
   background: rgba(0,0,0,.6); color: #fff; text-decoration: none; opacity: 0; transition: opacity .15s; }
+.loading-label { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); line-height: normal;
+  font-size: 12px; padding: 4px 10px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; pointer-events: none; }
+.mediawrap:not(.loading) .loading-label { display: none; }
 .mediawrap:hover .save, .save:focus { opacity: 1; }
 #lightbox .save { opacity: 1; top: 16px; right: 16px; font-size: 13px; }
 .bubble.media .ph { line-height: normal; padding: 4px 8px; font-style: italic; opacity: .75; }
@@ -376,6 +379,12 @@ function mediaEl(m) {
     node.controls = true;
     node.preload = "none";
     if (m.media.preview) node.poster = src + "/preview";
+    // The helper downloads and decrypts the whole video before it can serve
+    // the first byte, so the first play can take a while.
+    wrap.append(el("div", "loading-label", "Loading video…"));
+    node.addEventListener("play", () => { if (node.readyState < 3) wrap.classList.add("loading"); });
+    node.addEventListener("waiting", () => wrap.classList.add("loading"));
+    for (const ev of ["playing", "canplay", "pause", "error"]) node.addEventListener(ev, () => wrap.classList.remove("loading"));
     let retried = false;
     node.onerror = async () => {
       // Find out why: show the helper's error, or play from a blob if the
