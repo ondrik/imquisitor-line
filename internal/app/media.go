@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,13 +32,15 @@ var ErrUnknownMedia = errors.New("unknown media")
 
 // MediaInfo describes a picture or video the UI can load from /api/media/{id}.
 type MediaInfo struct {
-	Kind     string `json:"kind"` // "image" or "video"
+	Kind     string `json:"kind"` // "image", "video" or "sticker"
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 	Duration int    `json:"duration,omitempty"` // milliseconds
 	// Preview is true when /api/media/{id}/preview serves a still image
 	// (videos only).
 	Preview bool `json:"preview,omitempty"`
+	// Name is the file name suggested when saving (pictures and videos).
+	Name string `json:"name,omitempty"`
 }
 
 // mediaRef holds what is needed to download and decrypt one media message.
@@ -53,6 +56,8 @@ type mediaRef struct {
 	keys       []string // E2EE key material candidates
 	encrypted  bool
 	mime       string
+	// stickerURLs are tried in order (stickers only).
+	stickerURLs []string
 }
 
 type mediaStore struct {
@@ -142,6 +147,7 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		ref.mime = imageMimeFromMetadata(md)
 		info.Kind = "image"
 		info.Width, info.Height = mediaDimensions(md["MEDIA_CONTENT_INFO"])
+		info.Name = "LINE-" + msg.ID + mimeExtension(ref.mime)
 	case contentVideo:
 		ref = &mediaRef{kind: "video", msgID: msg.ID, sid: "emv", oid: md["OID"], mime: "video/mp4"}
 		if ref.oid == "" && strings.Contains(body, "OID") {
@@ -161,6 +167,17 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		info.Kind, info.Preview = "video", true
 		info.Width, info.Height = mediaDimensions(md["MEDIA_CONTENT_INFO"])
 		info.Duration, _ = strconv.Atoi(md["DURATION"])
+		info.Name = videoFileName(md, body)
+		if info.Name == "" || strings.ContainsAny(info.Name, `/\`) {
+			info.Name = "LINE-" + msg.ID + mimeExtension(ref.mime)
+		}
+	case contentSticker:
+		urls := stickerURLs(md)
+		if urls == nil {
+			return nil
+		}
+		a.media.put(&mediaRef{kind: "sticker", msgID: msg.ID, stickerURLs: urls})
+		return &MediaInfo{Kind: "sticker"}
 	default:
 		return nil
 	}
@@ -193,6 +210,19 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 	}
 	if c, ok := a.media.cached(key); ok {
 		return c.data, c.mime, nil
+	}
+
+	if ref.kind == "sticker" {
+		var errs []error
+		for _, u := range ref.stickerURLs {
+			data, mime, err := a.fetchImage(ctx, u)
+			if err == nil {
+				a.media.store(key, cachedMedia{data: data, mime: mime})
+				return data, mime, nil
+			}
+			errs = append(errs, err)
+		}
+		return nil, "", fmt.Errorf("download sticker: %w", errors.Join(errs...))
 	}
 
 	oid, opts, mime := ref.oid, ref.opts, ref.mime
@@ -347,4 +377,41 @@ func videoFileName(md map[string]string, body string) string {
 		return p.FileName
 	}
 	return ""
+}
+
+func mimeExtension(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "video/webm":
+		return ".webm"
+	case "video/mp4":
+		return ".mp4"
+	}
+	return ".jpg"
+}
+
+// stickerURLs returns the LINE sticker image URLs for a sticker message, the
+// preferred one (animated / popup when available) first, as beeper/line does.
+func stickerURLs(md map[string]string) []string {
+	id := md["STKID"]
+	if id == "" || len(id) > 20 || strings.Trim(id, "0123456789") != "" {
+		return nil
+	}
+	base := "https://stickershop.line-scdn.net/stickershop/v1/sticker/" + id + "/android"
+	if hash := md["STKHASH"]; hash != "" {
+		base = "https://stickershop.line-scdn.net/stickershop/v2/sticker/" + id + "/" + url.PathEscape(hash) + "/android"
+	}
+	static := base + "/sticker.png"
+	switch md["STKOPT"] {
+	case "A", "AS":
+		return []string{base + "/sticker_animation.png", static}
+	case "P", "PS":
+		return []string{base + "/sticker_popup.png", static}
+	}
+	return []string{static}
 }

@@ -95,6 +95,12 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .bubble.media img, .bubble.media video { display: block; max-width: min(360px, 100%); max-height: 360px; width: auto; height: auto;
   border-radius: 13px; background: var(--bg3); }
 .bubble.media img { cursor: zoom-in; }
+.bubble.media.sticker img { max-width: 150px; max-height: 150px; background: transparent; border-radius: 0; cursor: default; }
+.mediawrap { position: relative; }
+.save { position: absolute; top: 8px; right: 8px; line-height: normal; font-size: 12px; padding: 3px 9px; border-radius: 10px;
+  background: rgba(0,0,0,.6); color: #fff; text-decoration: none; opacity: 0; transition: opacity .15s; }
+.mediawrap:hover .save, .save:focus { opacity: 1; }
+#lightbox .save { opacity: 1; top: 16px; right: 16px; font-size: 13px; }
 .bubble.media .ph { line-height: normal; padding: 4px 8px; font-style: italic; opacity: .75; }
 #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center;
   cursor: zoom-out; z-index: 10; }
@@ -338,7 +344,7 @@ function renderMessages(scroll) {
     const row = el("div", "row");
     let bubble;
     if (m.media) {
-      bubble = el("div", "bubble media");
+      bubble = el("div", "bubble media" + (m.media.kind === "sticker" ? " sticker" : ""));
       bubble.append(mediaEl(m));
     } else {
       bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
@@ -356,46 +362,84 @@ function renderMessages(scroll) {
 const mediaEls = new Map();
 function mediaEl(m) {
   const key = m.chat + "/" + m.id;
-  let node = mediaEls.get(key);
-  if (node) return node;
-  const src = "/api/media/" + encodeURIComponent(m.id);
-  const fail = () => {
-    const ph = el("div", "ph", m.media.kind === "video" ? "[Video could not be loaded]" : "[Image could not be loaded]");
-    node.replaceWith(ph);
-    mediaEls.set(key, ph);
+  let wrap = mediaEls.get(key);
+  if (wrap) return wrap;
+  const kind = m.media.kind, src = "/api/media/" + encodeURIComponent(m.id);
+  wrap = el("div", "mediawrap");
+  let node;
+  const showError = (text) => {
+    const ph = el("div", "ph", text);
+    wrap.replaceChildren(ph);
   };
-  if (m.media.kind === "video") {
+  if (kind === "video") {
     node = document.createElement("video");
     node.controls = true;
     node.preload = "none";
     if (m.media.preview) node.poster = src + "/preview";
+    let retried = false;
+    node.onerror = async () => {
+      // Find out why: show the helper's error, or play from a blob if the
+      // direct load failed for another reason.
+      if (retried) { showError("[Video could not be played]"); return; }
+      retried = true;
+      try {
+        const r = await fetch(src);
+        if (!r.ok) {
+          const data = await r.json().catch(() => ({}));
+          showError("[Video could not be loaded: " + (data.error || "HTTP " + r.status) + "]");
+          return;
+        }
+        node.src = URL.createObjectURL(await r.blob());
+        node.play().catch(() => {});
+      } catch (e) {
+        showError("[Video could not be loaded: " + e.message + "]");
+      }
+    };
   } else {
     node = document.createElement("img");
     node.loading = "lazy";
-    node.alt = "Image";
-    node.onclick = () => openLightbox(src);
+    node.alt = kind === "sticker" ? "Sticker" : "Image";
+    if (kind !== "sticker") node.onclick = () => openLightbox(src, m.media.name);
+    node.onerror = async () => {
+      if (kind === "sticker") { showError(m.text || "[Sticker]"); return; }
+      const r = await fetch(src).catch(() => null);
+      const data = r ? await r.json().catch(() => ({})) : {};
+      showError("[Image could not be loaded" + (data.error ? ": " + data.error : "") + "]");
+    };
   }
   if (m.media.width && m.media.height) {
     node.width = m.media.width;
     node.height = m.media.height;
   }
-  node.onerror = fail;
   node.onload = node.onloadedmetadata = () => {
     const box = $("messages");
     if (box.scrollHeight - box.scrollTop - box.clientHeight < node.clientHeight + 60) box.scrollTop = box.scrollHeight;
   };
   node.src = src;
-  mediaEls.set(key, node);
+  wrap.append(node);
+  if (m.media.name) wrap.append(saveLink(src, m.media.name));
+  mediaEls.set(key, wrap);
   if (mediaEls.size > 500) mediaEls.delete(mediaEls.keys().next().value);
-  return node;
+  return wrap;
 }
 
-function openLightbox(src) {
+// IMquisitor saves download links to ~/Downloads.
+function saveLink(src, name) {
+  const a = el("a", "save", "Save");
+  a.href = src + "?save=" + encodeURIComponent(name);
+  a.download = name;
+  a.title = "Save to Downloads";
+  a.onclick = (e) => e.stopPropagation();
+  return a;
+}
+
+function openLightbox(src, name) {
   const lb = el("div");
   lb.id = "lightbox";
   const img = document.createElement("img");
   img.src = src;
   lb.append(img);
+  if (name) lb.append(saveLink(src, name));
   const close = () => { lb.remove(); document.removeEventListener("keydown", onKey); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   lb.onclick = close;

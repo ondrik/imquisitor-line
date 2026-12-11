@@ -54,7 +54,7 @@ func main() {
 	}
 
 	if err := run(flag.Arg(0), *addr, *dataDir, *debug, log); err != nil {
-		fmt.Fprintln(os.Stderr, "imquisitor-line:", err)
+		fmt.Fprintf(os.Stderr, "%s ERR imquisitor-line: %v\n", time.Now().Format(time.DateTime), err)
 		os.Exit(1)
 	}
 }
@@ -139,9 +139,8 @@ func serve(st *store.Store, secret, url string, port int, log zerolog.Logger) er
 	handler := web.New(a, secret, port, log)
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 
-	fmt.Fprintln(os.Stderr, "imquisitor-line is running. Add this URL to IMquisitor as a Custom service:")
-	fmt.Fprintln(os.Stderr, "  "+url)
 	log.Info().Str("data_dir", st.Dir()).Msg("Started")
+	log.Info().Msg("Add this URL to IMquisitor as a Custom service: " + url)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(listener) }()

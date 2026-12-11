@@ -310,7 +310,7 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 		Text:        text,
 		Placeholder: placeholder,
 	}
-	if msg.ContentType == contentImage || msg.ContentType == contentVideo {
+	if msg.ContentType == contentImage || msg.ContentType == contentVideo || msg.ContentType == contentSticker {
 		// Media keys may be in the decrypted body or in the metadata.
 		m.Media = a.mediaInfoFor(msg, body)
 	}
@@ -443,7 +443,7 @@ func (a *App) fetchImage(ctx context.Context, u string) ([]byte, string, error) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("avatar request failed with status %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("image request failed with status %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAvatarBytes+1))
 	if err != nil {

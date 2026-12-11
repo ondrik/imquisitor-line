@@ -23,10 +23,11 @@ you add to IMquisitor as a *Custom* service.
 - Recent messages of a chat, decrypted; live updates; sending text (end-to-end
   encrypted when the chat uses Letter Sealing); marking a chat read when you
   open it.
-- Pictures and videos are shown inline (downloaded from LINE and decrypted by
+- Pictures, videos and stickers are shown inline (pictures and videos have a
+  Save button that puts them in ~/Downloads via IMquisitor; downloaded from LINE and decrypted by
   the helper on demand, cached in memory up to 200 MB; click a picture to
   enlarge it). Other non-text messages are shown as placeholders such as
-  `[Sticker]` or `[File: name.pdf]`. Messages that can't be decrypted show
+  `[Voice message]` or `[File: name.pdf]`. Messages that can't be decrypted show
   `[Could not decrypt]`.
 - The page title is `(N) LINE` with N unread messages (IMquisitor shows it as
   a badge), and new messages trigger `new Notification(...)`, which IMquisitor

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -179,7 +180,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	nonce := base64.StdEncoding.EncodeToString(nonceBytes)
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; "+
-			"img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+			"img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, strings.ReplaceAll(s.index, "{{NONCE}}", nonce))
@@ -222,10 +223,16 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if !errors.Is(err, context.Canceled) {
+			s.log.Warn().Str("error", app.SanitizeError(err)).Msg("Loading media failed")
+		}
 		s.apiError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	if name := r.URL.Query().Get("save"); name != "" {
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	}
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	// ServeContent handles Range requests, which <video> needs for seeking.
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))

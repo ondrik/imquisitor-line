@@ -289,3 +289,11 @@ func TestMediaRange(t *testing.T) {
 		t.Errorf("media without cookie: %d", rec.Code)
 	}
 }
+
+func TestMediaSaveDisposition(t *testing.T) {
+	s, _ := newTestServer()
+	rec := do(s, http.MethodGet, "/api/media/m1?save=clip%20%22x%22.mp4", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="clip \"x\".mp4"` {
+		t.Errorf("disposition = %q", got)
+	}
+}

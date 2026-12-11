@@ -94,3 +94,17 @@ func TestMediaCacheEviction(t *testing.T) {
 		t.Errorf("cache holds %d bytes", s.bytes)
 	}
 }
+
+func TestStickerURLs(t *testing.T) {
+	got := stickerURLs(map[string]string{"STKID": "52002734", "STKOPT": "A"})
+	if len(got) != 2 || got[0] != "https://stickershop.line-scdn.net/stickershop/v1/sticker/52002734/android/sticker_animation.png" ||
+		got[1] != "https://stickershop.line-scdn.net/stickershop/v1/sticker/52002734/android/sticker.png" {
+		t.Errorf("animated = %v", got)
+	}
+	if got := stickerURLs(map[string]string{"STKID": "1", "STKHASH": "a/b"}); got[0] != "https://stickershop.line-scdn.net/stickershop/v2/sticker/1/a%2Fb/android/sticker.png" {
+		t.Errorf("hashed = %v", got)
+	}
+	if stickerURLs(map[string]string{"STKID": "../x"}) != nil || stickerURLs(nil) != nil {
+		t.Error("bad sticker id accepted")
+	}
+}

@@ -141,3 +141,6 @@ func sanitizeError(err error) string {
 	}
 	return strings.ToValidUTF8(msg, "")
 }
+
+// SanitizeError formats an error for the log without tokens or secrets.
+func SanitizeError(err error) string { return sanitizeError(err) }
