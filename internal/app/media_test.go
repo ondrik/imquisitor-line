@@ -108,3 +108,19 @@ func TestStickerURLs(t *testing.T) {
 		t.Error("bad sticker id accepted")
 	}
 }
+
+func TestOldestCursor(t *testing.T) {
+	msgs := []*line.Message{
+		{ID: "3", CreatedTime: "3000", DeliveredTime: "3001"},
+		{ID: "1", CreatedTime: "1000"},
+		{ID: "2", CreatedTime: "2000", DeliveredTime: "2001"},
+		nil,
+	}
+	c := oldestCursor(msgs)
+	if c == nil || c.MessageID != "1" || c.DeliveredTime != "1000" {
+		t.Errorf("cursor = %+v", c)
+	}
+	if oldestCursor(nil) != nil {
+		t.Error("cursor for no messages")
+	}
+}

@@ -36,6 +36,9 @@ func (f *fakeBackend) Chats() []app.Chat {
 func (f *fakeBackend) Messages(context.Context, string) ([]app.Message, error) {
 	return []app.Message{{ID: "m1", Text: "hi"}}, nil
 }
+func (f *fakeBackend) OlderMessages(context.Context, string) ([]app.Message, bool, error) {
+	return []app.Message{{ID: "m0", Text: "older"}}, false, nil
+}
 func (f *fakeBackend) Send(_ context.Context, chat, text string) (*app.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

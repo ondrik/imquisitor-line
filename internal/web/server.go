@@ -36,6 +36,7 @@ type Backend interface {
 	Status() app.Status
 	Chats() []app.Chat
 	Messages(ctx context.Context, chatID string) ([]app.Message, error)
+	OlderMessages(ctx context.Context, chatID string) ([]app.Message, bool, error)
 	Send(ctx context.Context, chatID, text string) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
@@ -78,6 +79,7 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/chats", s.handleChats)
 	s.mux.HandleFunc("GET /api/chats/{id}/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/chats/{id}/older", s.handleOlder)
 	s.mux.HandleFunc("POST /api/chats/{id}/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/chats/{id}/read", s.handleRead)
 	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
@@ -249,6 +251,22 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, msgs)
+}
+
+func (s *Server) handleOlder(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	msgs, more, err := s.backend.OlderMessages(r.Context(), id)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	if msgs == nil {
+		msgs = []app.Message{}
+	}
+	writeJSON(w, map[string]any{"messages": msgs, "has_more": more})
 }
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {

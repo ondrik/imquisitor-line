@@ -20,7 +20,8 @@ you add to IMquisitor as a *Custom* service.
   keychain is exported at login, like the Chrome extension does.
 - Chat list (1:1 chats, groups, rooms) with names, pictures, previews and
   unread counts.
-- Recent messages of a chat, decrypted; live updates; sending text (end-to-end
+- Messages of a chat, decrypted (the last 50; scroll up or click "Load earlier
+  messages" for older ones, 50 at a time); live updates; sending text (end-to-end
   encrypted when the chat uses Letter Sealing); marking a chat read when you
   open it.
 - Pictures, videos and stickers are shown inline (pictures and videos have a
@@ -36,8 +37,7 @@ you add to IMquisitor as a *Custom* service.
 - Phone notifications stay on (the Chrome extension turns them off by
   default; this helper turns them back on at every connect, like beeper/line).
 
-Not supported: sending media/stickers, reactions, replies, older history than
-the last 50 messages, creating chats, and sending the very first message of a
+Not supported: sending media/stickers, reactions, replies, creating chats, and sending the very first message of a
 group that has no encryption key yet (send that one from the LINE app).
 
 ## Build

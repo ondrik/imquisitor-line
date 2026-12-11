@@ -110,6 +110,7 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 	for id, e := range entries {
 		if old := a.chats[id]; old != nil && old.loaded {
 			e.loaded, e.messages, e.checkedID = true, old.messages, old.checkedID
+			e.older, e.noMore = old.older, old.noMore
 		}
 		if e.Preview == "" && a.chats[id] != nil {
 			e.Preview = a.chats[id].Preview
@@ -342,26 +343,7 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	mgr, self := a.currentE2EE(), a.selfMid()
-	var senders []string
-	for _, m := range msgs {
-		if m != nil && m.From != self {
-			senders = append(senders, m.From)
-		}
-	}
-	a.ensureContacts(ctx, senders)
-	out := make([]Message, 0, len(msgs))
-	for _, msg := range msgs {
-		if msg == nil || !isDisplayable(msg) {
-			continue
-		}
-		m := a.convertMessage(ctx, mgr, msg, chatID, self)
-		if !m.FromMe {
-			m.SenderName = a.contactName(msg.From)
-		}
-		out = append(out, m)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	out := a.convertBatch(ctx, chatID, msgs)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -373,6 +355,7 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 		return slices.Clone(chat.messages), nil
 	}
 	chat.loaded, chat.messages = true, out
+	chat.older, chat.noMore = oldestCursor(msgs), len(msgs) < recentMessages
 	if n := len(out); n > 0 && out[n-1].Time >= chat.LastTime {
 		chat.LastTime, chat.lastMsgID, chat.Preview = out[n-1].Time, out[n-1].ID, previewText(out[n-1])
 	}
@@ -457,4 +440,98 @@ func (a *App) fetchImage(ctx context.Context, u string) ([]byte, string, error) 
 		return nil, "", errors.New("avatar is not an image")
 	}
 	return data, contentType, nil
+}
+
+// convertBatch decrypts and converts messages fetched from LINE, oldest first.
+func (a *App) convertBatch(ctx context.Context, chatID string, msgs []*line.Message) []Message {
+	mgr, self := a.currentE2EE(), a.selfMid()
+	var senders []string
+	for _, m := range msgs {
+		if m != nil && m.From != self {
+			senders = append(senders, m.From)
+		}
+	}
+	a.ensureContacts(ctx, senders)
+	out := make([]Message, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg == nil || !isDisplayable(msg) {
+			continue
+		}
+		m := a.convertMessage(ctx, mgr, msg, chatID, self)
+		if !m.FromMe {
+			m.SenderName = a.contactName(msg.From)
+		}
+		out = append(out, m)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	return out
+}
+
+// oldestCursor returns the paging cursor of the oldest message (including
+// ones that aren't shown), as the connector's lineMessageIDWrapper does.
+func oldestCursor(msgs []*line.Message) *line.MessageIDWrapper {
+	var oldest *line.Message
+	for _, m := range msgs {
+		if m != nil && m.ID != "" && (oldest == nil || messageTime(m) < messageTime(oldest)) {
+			oldest = m
+		}
+	}
+	if oldest == nil {
+		return nil
+	}
+	t := oldest.DeliveredTime
+	if t == "" {
+		t = oldest.CreatedTime
+	}
+	return &line.MessageIDWrapper{DeliveredTime: t, MessageID: oldest.ID}
+}
+
+// OlderMessages loads up to olderPageSize messages before the oldest one
+// loaded so far. hasMore is false once the start of the chat is reached.
+func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message, hasMore bool, err error) {
+	a.mu.Lock()
+	chat := a.chats[chatID]
+	if chat == nil || !chat.loaded {
+		a.mu.Unlock()
+		return nil, false, errUnknownChat
+	}
+	if chat.noMore || chat.older == nil {
+		a.mu.Unlock()
+		return nil, false, nil
+	}
+	end := *chat.older
+	seen := make(map[string]bool, len(chat.messages)+1)
+	for _, m := range chat.messages {
+		seen[m.ID] = true
+	}
+	a.mu.Unlock()
+
+	page, err := callResult(a, ctx, func(c *line.Client) ([]*line.Message, error) {
+		return c.GetPreviousMessagesV2WithRequest(ctx, chatID, end, olderPageSize)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	// The page includes the cursor message itself.
+	var fresh []*line.Message
+	for _, m := range page {
+		if m != nil && m.ID != end.MessageID && !seen[m.ID] {
+			seen[m.ID] = true
+			fresh = append(fresh, m)
+		}
+	}
+	out := a.convertBatch(ctx, chatID, fresh)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	chat = a.chats[chatID]
+	if chat == nil {
+		return out, false, nil
+	}
+	if c := oldestCursor(fresh); c != nil {
+		chat.older = c
+	}
+	chat.noMore = len(fresh) == 0 || len(page) < olderPageSize
+	chat.messages = append(slices.Clone(out), chat.messages...)
+	return out, !chat.noMore, nil
 }

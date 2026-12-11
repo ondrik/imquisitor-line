@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/beeper/line/pkg/e2ee"
+	"github.com/beeper/line/pkg/line"
 
 	"github.com/ondrik/imquisitor-line/internal/store"
 )
@@ -30,6 +31,7 @@ const (
 
 	maxCachedMessages = 200
 	recentMessages    = 50
+	olderPageSize     = 50
 )
 
 // App is the LINE side of the helper.
@@ -75,6 +77,10 @@ type chatEntry struct {
 	checkedID string
 	loaded    bool
 	messages  []Message
+	// older is the cursor for loading messages before the oldest one
+	// fetched so far; noMore is set once the start of the chat is reached.
+	older  *line.MessageIDWrapper
+	noMore bool
 }
 
 type contact struct {
