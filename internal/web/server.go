@@ -1,0 +1,370 @@
+// Package web serves the browser UI and its JSON API on 127.0.0.1.
+//
+// Security model: the server only listens on loopback, rejects requests whose
+// Host header isn't 127.0.0.1:<port> or localhost:<port> (DNS rebinding),
+// requires a cookie that is only handed out for the secret printed at startup,
+// and requires a matching Origin on every state-changing request (other
+// servers on 127.0.0.1 count as same-site, so SameSite alone isn't enough).
+package web
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/ondrik/imquisitor-line/internal/app"
+)
+
+//go:embed ui/index.html ui/favicon.svg
+var uiFiles embed.FS
+
+// Backend is the LINE side the server talks to (implemented by *app.App).
+type Backend interface {
+	Status() app.Status
+	Chats() []app.Chat
+	Messages(ctx context.Context, chatID string) ([]app.Message, error)
+	Send(ctx context.Context, chatID, text string) (*app.Message, error)
+	MarkRead(ctx context.Context, chatID string) error
+	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
+	StartQRLogin() error
+	StartEmailLogin(email, password string) error
+	CancelLogin()
+	QRCodePNG() []byte
+	Logout(ctx context.Context) error
+	Subscribe() (<-chan app.Event, func())
+}
+
+// Server is the HTTP handler.
+type Server struct {
+	backend Backend
+	secret  string
+	port    int
+	log     zerolog.Logger
+	index   string
+	favicon []byte
+	mux     *http.ServeMux
+	done    chan struct{}
+}
+
+var chatIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+// New creates a server for the given listening port.
+func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
+	index, _ := uiFiles.ReadFile("ui/index.html")
+	favicon, _ := uiFiles.ReadFile("ui/favicon.svg")
+	s := &Server{
+		backend: backend,
+		secret:  secret,
+		port:    port,
+		log:     log,
+		index:   string(index),
+		favicon: favicon,
+		mux:     http.NewServeMux(),
+		done:    make(chan struct{}),
+	}
+	s.mux.HandleFunc("GET /{$}", s.handleIndex)
+	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("GET /api/chats", s.handleChats)
+	s.mux.HandleFunc("GET /api/chats/{id}/messages", s.handleMessages)
+	s.mux.HandleFunc("POST /api/chats/{id}/send", s.handleSend)
+	s.mux.HandleFunc("POST /api/chats/{id}/read", s.handleRead)
+	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
+	s.mux.HandleFunc("POST /api/login/qr", s.handleLoginQR)
+	s.mux.HandleFunc("POST /api/login/email", s.handleLoginEmail)
+	s.mux.HandleFunc("POST /api/login/cancel", s.handleLoginCancel)
+	s.mux.HandleFunc("GET /api/login/qr.png", s.handleQRCode)
+	s.mux.HandleFunc("POST /api/logout", s.handleLogout)
+	s.mux.HandleFunc("GET /api/events", s.handleEvents)
+	return s
+}
+
+// Close ends open event streams so the HTTP server can shut down.
+func (s *Server) Close() { close(s.done) }
+
+func (s *Server) cookieName() string { return "imql_" + strconv.Itoa(s.port) }
+
+// ServeHTTP applies the security checks and dispatches.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	if !s.validHost(r.Host) {
+		http.Error(w, "invalid host", http.StatusMisdirectedRequest)
+		return
+	}
+	if r.URL.Path == "/favicon.ico" || r.URL.Path == "/favicon.svg" {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		_, _ = w.Write(s.favicon)
+		return
+	}
+	if r.URL.Path == "/" && r.Method == http.MethodGet && r.URL.Query().Has("key") {
+		s.handleKey(w, r)
+		return
+	}
+	if !s.authorized(r) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		} else {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, "Open the URL printed by imquisitor-line (run `imquisitor-line url`).\n")
+		}
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.validOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "invalid origin", http.StatusForbidden)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) validHost(host string) bool {
+	port := strconv.Itoa(s.port)
+	return host == "127.0.0.1:"+port || host == "localhost:"+port
+}
+
+func (s *Server) validOrigin(origin string) bool {
+	port := strconv.Itoa(s.port)
+	return origin == "http://127.0.0.1:"+port || origin == "http://localhost:"+port
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	c, err := r.Cookie(s.cookieName())
+	return err == nil && s.validSecret(c.Value)
+}
+
+func (s *Server) validSecret(v string) bool {
+	return v != "" && subtle.ConstantTimeCompare([]byte(v), []byte(s.secret)) == 1
+}
+
+// handleKey exchanges the secret in the URL for a cookie and redirects to a
+// URL without it.
+func (s *Server) handleKey(w http.ResponseWriter, r *http.Request) {
+	if !s.validSecret(r.URL.Query().Get("key")) {
+		http.Error(w, "invalid key", http.StatusForbidden)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cookieName(),
+		Value:    s.secret,
+		Path:     "/",
+		MaxAge:   10 * 365 * 24 * 3600,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	nonceBytes := make([]byte, 18)
+	_, _ = rand.Read(nonceBytes)
+	nonce := base64.StdEncoding.EncodeToString(nonceBytes)
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; "+
+			"img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, strings.ReplaceAll(s.index, "{{NONCE}}", nonce))
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.backend.Status())
+}
+
+func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.backend.Chats())
+}
+
+func (s *Server) chatID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !chatIDPattern.MatchString(id) {
+		http.Error(w, "invalid chat", http.StatusBadRequest)
+		return "", false
+	}
+	return id, true
+}
+
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	msgs, err := s.backend.Messages(r.Context(), id)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, msgs)
+}
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	msg, err := s.backend.Send(r.Context(), id, body.Text)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, msg)
+}
+
+func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.backend.MarkRead(r.Context(), id); err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, struct{}{})
+}
+
+func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	data, contentType, err := s.backend.Avatar(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleLoginQR(w http.ResponseWriter, r *http.Request) {
+	if err := s.backend.StartQRLogin(); err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, s.backend.Status())
+}
+
+func (s *Server) handleLoginEmail(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.backend.StartEmailLogin(body.Email, body.Password); err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, s.backend.Status())
+}
+
+func (s *Server) handleLoginCancel(w http.ResponseWriter, r *http.Request) {
+	s.backend.CancelLogin()
+	writeJSON(w, s.backend.Status())
+}
+
+func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
+	png := s.backend.QRCodePNG()
+	if png == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(png)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if err := s.backend.Logout(r.Context()); err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, s.backend.Status())
+}
+
+// handleEvents streams events to the browser (server-sent events).
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	events, unsubscribe := s.backend.Subscribe()
+	defer unsubscribe()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "retry: 3000\n\n")
+	flusher.Flush()
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.done:
+			return
+		case <-heartbeat.C:
+			_, _ = io.WriteString(w, ": ping\n\n")
+		case evt := <-events:
+			data, err := json.Marshal(evt)
+			if err != nil {
+				continue
+			}
+			_, _ = io.WriteString(w, "data: "+string(data)+"\n\n")
+		}
+		flusher.Flush()
+	}
+}
+
+func (s *Server) apiError(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	if errors.Is(err, context.Canceled) {
+		status = http.StatusRequestTimeout
+	}
+	// Errors may quote LINE responses, so they go to the local UI only, not the log.
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()[:min(len(err.Error()), 500)]})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		http.Error(w, "expected JSON", http.StatusUnsupportedMediaType)
+		return false
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return false
+	}
+	return true
+}

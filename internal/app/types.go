@@ -1,0 +1,79 @@
+package app
+
+// Status is the overall state shown by the web UI.
+type Status struct {
+	LoggedIn  bool       `json:"logged_in"`
+	Connected bool       `json:"connected"`
+	Name      string     `json:"name,omitempty"`
+	Notice    string     `json:"notice,omitempty"`
+	Login     LoginState `json:"login"`
+	Unread    int        `json:"unread"`
+	Title     string     `json:"title"`
+}
+
+// Login steps.
+const (
+	StepIdle      = "idle"
+	StepStarting  = "starting"
+	StepQR        = "qr"
+	StepPIN       = "pin"
+	StepFinishing = "finishing"
+	StepError     = "error"
+)
+
+// LoginState describes an ongoing login attempt.
+type LoginState struct {
+	Method string `json:"method,omitempty"` // "qr" or "email"
+	Step   string `json:"step"`
+	PIN    string `json:"pin,omitempty"`
+	Error  string `json:"error,omitempty"`
+	// QRSeq changes whenever a new QR code is available.
+	QRSeq int `json:"qr_seq,omitempty"`
+}
+
+// Chat is one entry of the chat list.
+type Chat struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Group     bool   `json:"group"`
+	HasAvatar bool   `json:"has_avatar"`
+	Unread    int    `json:"unread"`
+	LastTime  int64  `json:"last_time,omitempty"`
+	Preview   string `json:"preview,omitempty"`
+}
+
+// Message is a chat message as shown by the web UI.
+type Message struct {
+	ID         string `json:"id"`
+	ChatID     string `json:"chat"`
+	From       string `json:"from"`
+	SenderName string `json:"sender_name"`
+	FromMe     bool   `json:"from_me"`
+	Time       int64  `json:"time"`
+	Text       string `json:"text"`
+	// Placeholder marks text that stands in for content the UI can't show,
+	// like "[Sticker]" or "[Could not decrypt]".
+	Placeholder bool `json:"placeholder,omitempty"`
+}
+
+// Event types pushed to the browser.
+const (
+	EventStatus  = "status"  // Status changed; refetch /api/state.
+	EventChats   = "chats"   // Chat list changed; refetch /api/chats.
+	EventMessage = "message" // New message in Chat.
+	EventUnsend  = "unsend"  // Message ID in Chat was unsent.
+	EventUnread  = "unread"  // Total unread count / title changed.
+)
+
+// Event is pushed to the browser over server-sent events.
+type Event struct {
+	Type     string   `json:"type"`
+	Chat     string   `json:"chat,omitempty"`
+	ChatName string   `json:"chat_name,omitempty"`
+	Group    bool     `json:"group,omitempty"`
+	Message  *Message `json:"message,omitempty"`
+	ID       string   `json:"id,omitempty"`
+	Notify   bool     `json:"notify,omitempty"`
+	Unread   int      `json:"unread,omitempty"`
+	Title    string   `json:"title,omitempty"`
+}

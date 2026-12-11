@@ -1,0 +1,6 @@
+/imquisitor-line
+/dist/
+*.test
+*.out
+session.json
+secret

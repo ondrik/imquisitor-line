@@ -1,0 +1,455 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/beeper/line/pkg/e2ee"
+	"github.com/beeper/line/pkg/line"
+)
+
+const (
+	messageBoxPageLimit   = 100
+	contactFetchBatchSize = 100
+	chatFetchBatchSize    = 20
+	maxAvatarBytes        = 2 << 20
+	maxAvatarCache        = 300
+)
+
+type avatar struct {
+	data        []byte
+	contentType string
+}
+
+// loadChats (re)builds the chat list from LINE's message boxes plus the
+// groups the user is a member of. Unread counts come from the message boxes.
+func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
+	var boxes []line.MessageBox
+	opts := line.MessageBoxesOptions{
+		ActiveOnly:                     true,
+		MessageBoxCountLimit:           messageBoxPageLimit,
+		WithUnreadCount:                true,
+		LastMessagesPerMessageBoxCount: 1,
+	}
+	seen := make(map[string]bool)
+	for {
+		res, err := callResult(a, ctx, func(c *line.Client) (*line.MessageBoxesResponse, error) {
+			return c.GetMessageBoxes(opts)
+		})
+		if err != nil {
+			return fmt.Errorf("get message boxes: %w", err)
+		}
+		boxes = append(boxes, res.MessageBoxes...)
+		if !res.HasNext || len(res.MessageBoxes) == 0 {
+			break
+		}
+		next := res.MessageBoxes[len(res.MessageBoxes)-1].ID
+		if next == "" || seen[next] {
+			break
+		}
+		seen[next] = true
+		opts.MinChatID = next
+	}
+	groups, err := callResult(a, ctx, func(c *line.Client) (*line.GetAllChatMidsResponse, error) {
+		return c.GetAllChatMids(true, false)
+	})
+	if err != nil {
+		a.log.Warn().Str("error", sanitizeError(err)).Msg("Failed to list groups")
+		groups = &line.GetAllChatMidsResponse{}
+	}
+
+	entries := make(map[string]*chatEntry)
+	counts := make(map[string]int)
+	add := func(id string) *chatEntry {
+		if e := entries[id]; e != nil {
+			return e
+		}
+		e := &chatEntry{Chat: Chat{ID: id, Group: isGroupMID(id)}}
+		entries[id] = e
+		return e
+	}
+	for i := range boxes {
+		box := &boxes[i]
+		if box.ID == "" {
+			continue
+		}
+		e := add(box.ID)
+		if n, err := box.UnreadCount.Int64(); err == nil && n > 0 {
+			counts[box.ID] = int(n)
+		}
+		if len(box.LastMessages) > 0 {
+			last := &box.LastMessages[0]
+			e.LastTime, e.lastMsgID = messageTime(last), last.ID
+		} else if box.LastDeliveredMessageID != nil {
+			e.lastMsgID = box.LastDeliveredMessageID.MessageID
+			e.LastTime, _ = box.LastDeliveredMessageID.DeliveredTime.Int64()
+		}
+	}
+	for _, id := range groups.MemberChatMids {
+		add(id)
+	}
+
+	var users []string
+	for id := range entries {
+		if isUserMID(id) {
+			users = append(users, id)
+		}
+	}
+	a.ensureContacts(ctx, users)
+	a.fillChatInfo(ctx, entries)
+
+	a.mu.Lock()
+	for id, e := range entries {
+		if old := a.chats[id]; old != nil && old.loaded {
+			e.loaded, e.messages, e.checkedID = true, old.messages, old.checkedID
+		}
+		if e.Preview == "" && a.chats[id] != nil {
+			e.Preview = a.chats[id].Preview
+		}
+	}
+	a.chats = entries
+	a.mu.Unlock()
+	a.unread.Reset(counts)
+	a.publishChats()
+	a.publishUnread()
+
+	r.bg.Go(func() { a.loadPreviews(r.ctx, mgr, boxes) })
+	return nil
+}
+
+// reloadChatsAsync reloads the chat list in the background, e.g. after LINE
+// asked for a full sync.
+func (a *App) reloadChatsAsync(r *run, mgr *e2ee.Manager) {
+	r.bg.Go(func() {
+		if err := a.loadChats(r.ctx, r, mgr); err != nil && r.ctx.Err() == nil {
+			a.log.Warn().Str("error", sanitizeError(err)).Msg("Reloading chats failed")
+		}
+	})
+}
+
+// loadPreviews decrypts the last message of each chat for the chat list.
+func (a *App) loadPreviews(ctx context.Context, mgr *e2ee.Manager, boxes []line.MessageBox) {
+	self := a.selfMid()
+	for i := range boxes {
+		if ctx.Err() != nil {
+			return
+		}
+		if len(boxes[i].LastMessages) == 0 || !isDisplayable(&boxes[i].LastMessages[0]) {
+			continue
+		}
+		msg := &boxes[i].LastMessages[0]
+		m := a.convertMessage(ctx, mgr, msg, boxes[i].ID, self)
+		a.mu.Lock()
+		if e := a.chats[boxes[i].ID]; e != nil && e.lastMsgID == msg.ID {
+			e.Preview = previewText(m)
+		}
+		a.mu.Unlock()
+		if i%20 == 19 {
+			a.publishChats()
+		}
+	}
+	a.publishChats()
+}
+
+// fillChatInfo sets names and pictures of chat entries.
+func (a *App) fillChatInfo(ctx context.Context, entries map[string]*chatEntry) {
+	var groups, rooms []string
+	for id, e := range entries {
+		switch {
+		case isUserMID(id):
+			a.mu.Lock()
+			c := a.contacts[id]
+			a.mu.Unlock()
+			e.Name, e.picture = c.name, c.picture
+		case strings.HasPrefix(strings.ToLower(id), "c"):
+			groups = append(groups, id)
+		case strings.HasPrefix(strings.ToLower(id), "r"):
+			rooms = append(rooms, id)
+		}
+	}
+	for batch := range slices.Chunk(groups, chatFetchBatchSize) {
+		res, err := callResult(a, ctx, func(c *line.Client) (*line.GetChatsResponse, error) {
+			return c.GetChats(batch, false, false)
+		})
+		if err != nil {
+			a.log.Warn().Str("error", sanitizeError(err)).Msg("Failed to fetch group info")
+			continue
+		}
+		for _, chat := range res.Chats {
+			if e := entries[chat.ChatMid]; e != nil {
+				e.Name, e.picture = chat.ChatName, chat.PicturePath
+			}
+		}
+	}
+	for _, id := range rooms {
+		res, err := callResult(a, ctx, func(c *line.Client) ([]line.Room, error) {
+			return c.GetRoomsV2([]string{id})
+		})
+		if err != nil || len(res) == 0 {
+			continue
+		}
+		self := a.selfMid()
+		var members []string
+		for mid := range res[0].MemberMids {
+			if mid != self {
+				members = append(members, mid)
+			}
+		}
+		sort.Strings(members)
+		a.ensureContacts(ctx, members)
+		var names []string
+		for _, mid := range members[:min(len(members), 4)] {
+			names = append(names, a.contactName(mid))
+		}
+		entries[id].Name = strings.Join(names, ", ")
+	}
+	for _, e := range entries {
+		if e.Name == "" {
+			if e.Group {
+				e.Name = "Group"
+			} else {
+				e.Name = "Unknown user"
+			}
+		}
+	}
+}
+
+// refreshChat refetches the name and picture of one chat.
+func (a *App) refreshChat(ctx context.Context, chatID string) {
+	if isUserMID(chatID) {
+		a.mu.Lock()
+		delete(a.contacts, chatID)
+		a.mu.Unlock()
+		a.ensureContacts(ctx, []string{chatID})
+	}
+	tmp := &chatEntry{Chat: Chat{ID: chatID, Group: isGroupMID(chatID)}}
+	a.fillChatInfo(ctx, map[string]*chatEntry{chatID: tmp})
+	a.mu.Lock()
+	if e := a.chats[chatID]; e != nil {
+		e.Name, e.picture = tmp.Name, tmp.picture
+	}
+	a.mu.Unlock()
+	a.publishChats()
+}
+
+// ensureContacts fetches names and pictures of users not seen yet.
+func (a *App) ensureContacts(ctx context.Context, mids []string) {
+	self := a.selfMid()
+	a.mu.Lock()
+	var pending []string
+	for _, mid := range mids {
+		if _, ok := a.contacts[mid]; !ok && isUserMID(mid) && mid != self && !slices.Contains(pending, mid) {
+			pending = append(pending, mid)
+		}
+	}
+	a.mu.Unlock()
+	for batch := range slices.Chunk(pending, contactFetchBatchSize) {
+		res, err := callResult(a, ctx, func(c *line.Client) (*line.ContactsResponse, error) {
+			return c.GetContactsV2(batch)
+		})
+		if err != nil {
+			a.log.Warn().Str("error", sanitizeError(err)).Msg("Failed to fetch contacts")
+			continue
+		}
+		a.mu.Lock()
+		for _, mid := range batch {
+			c := contact{name: "Unknown user"}
+			if w, ok := res.Contacts[mid]; ok {
+				c = contact{name: w.Contact.EffectiveDisplayName(), picture: w.Contact.PicturePath}
+				if c.name == "" {
+					c.name = "Unknown user"
+				}
+			}
+			a.contacts[mid] = c
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *App) contactName(mid string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c, ok := a.contacts[mid]; ok {
+		return c.name
+	}
+	return "Unknown user"
+}
+
+func messageTime(msg *line.Message) int64 {
+	if t, err := msg.CreatedTime.Int64(); err == nil && t > 0 {
+		return t
+	}
+	if t, err := msg.DeliveredTime.Int64(); err == nil && t > 0 {
+		return t
+	}
+	return time.Now().UnixMilli()
+}
+
+// convertMessage decrypts a LINE message if needed and converts it for the UI.
+func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.Message, chatID, self string) Message {
+	body, failed := msg.Text, false
+	if msg.ContentType == contentText || msg.ContentType == contentLocation {
+		body, failed = a.decryptBody(ctx, mgr, msg, chatID)
+	}
+	text, placeholder := messageText(msg, body, failed)
+	m := Message{
+		ID:          msg.ID,
+		ChatID:      chatID,
+		From:        msg.From,
+		FromMe:      self != "" && msg.From == self,
+		Time:        messageTime(msg),
+		Text:        text,
+		Placeholder: placeholder,
+	}
+	if m.FromMe {
+		m.SenderName = "You"
+	}
+	return m
+}
+
+// Messages returns recent messages of a chat, fetching and decrypting them on
+// first use.
+func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
+	a.mu.Lock()
+	chat := a.chats[chatID]
+	if chat == nil {
+		a.mu.Unlock()
+		return nil, errUnknownChat
+	}
+	if chat.loaded {
+		out := slices.Clone(chat.messages)
+		a.mu.Unlock()
+		return out, nil
+	}
+	a.mu.Unlock()
+
+	msgs, err := callResult(a, ctx, func(c *line.Client) ([]*line.Message, error) {
+		return c.GetRecentMessagesV2(chatID, recentMessages)
+	})
+	if err != nil {
+		return nil, err
+	}
+	mgr, self := a.currentE2EE(), a.selfMid()
+	var senders []string
+	for _, m := range msgs {
+		if m != nil && m.From != self {
+			senders = append(senders, m.From)
+		}
+	}
+	a.ensureContacts(ctx, senders)
+	out := make([]Message, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg == nil || !isDisplayable(msg) {
+			continue
+		}
+		m := a.convertMessage(ctx, mgr, msg, chatID, self)
+		if !m.FromMe {
+			m.SenderName = a.contactName(msg.From)
+		}
+		out = append(out, m)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	chat = a.chats[chatID]
+	if chat == nil {
+		return out, nil
+	}
+	if chat.loaded {
+		return slices.Clone(chat.messages), nil
+	}
+	chat.loaded, chat.messages = true, out
+	if n := len(out); n > 0 && out[n-1].Time >= chat.LastTime {
+		chat.LastTime, chat.lastMsgID, chat.Preview = out[n-1].Time, out[n-1].ID, previewText(out[n-1])
+	}
+	return slices.Clone(out), nil
+}
+
+// validPicturePath accepts LINE profile picture paths like "/0hAbC...".
+func validPicturePath(p string) bool {
+	if len(p) < 2 || len(p) > 300 || p[0] != '/' || strings.Contains(p, "..") || strings.Contains(p, "//") {
+		return false
+	}
+	for _, r := range p {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/-_.", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Avatar returns the picture of a chat, fetched from LINE's profile CDN.
+func (a *App) Avatar(ctx context.Context, chatID string) ([]byte, string, error) {
+	a.mu.Lock()
+	var picture string
+	if chat := a.chats[chatID]; chat != nil {
+		picture = chat.picture
+	}
+	a.mu.Unlock()
+	if !validPicturePath(picture) {
+		return nil, "", errUnknownChat
+	}
+	a.avatarMu.Lock()
+	cached, ok := a.avatarCache[picture]
+	a.avatarMu.Unlock()
+	if ok {
+		return cached.data, cached.contentType, nil
+	}
+	var data []byte
+	var contentType string
+	var err error
+	for _, suffix := range []string{"/preview", ""} {
+		u := url.URL{Scheme: "https", Host: "profile.line-scdn.net", Path: picture + suffix}
+		data, contentType, err = a.fetchImage(ctx, u.String())
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	a.avatarMu.Lock()
+	if len(a.avatarCache) >= maxAvatarCache {
+		clear(a.avatarCache)
+	}
+	a.avatarCache[picture] = avatar{data: data, contentType: contentType}
+	a.avatarMu.Unlock()
+	return data, contentType, nil
+}
+
+func (a *App) fetchImage(ctx context.Context, u string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("User-Agent", line.UserAgent)
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("avatar request failed with status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAvatarBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > maxAvatarBytes {
+		return nil, "", errors.New("avatar too large")
+	}
+	contentType := http.DetectContentType(data)
+	if !strings.HasPrefix(contentType, "image/") {
+		return nil, "", errors.New("avatar is not an image")
+	}
+	return data, contentType, nil
+}

@@ -1,0 +1,20 @@
+imquisitor-line
+Copyright (c) 2026 Ondra Lengal
+
+This program uses github.com/beeper/line (https://github.com/beeper/line) as a
+Go module dependency, under the MIT License:
+
+  Copyright (c) Tulir Asokan and the beeper/line contributors.
+
+The LINE client logic in internal/app (login, end-to-end encryption key
+handling, operation stream handling, sending) follows the structure of
+beeper/line's pkg/connector.
+
+beeper/line's pkg/ltsm contains code transpiled from LINE's software (the
+white-box cryptography module of the LINE Chrome extension). That code is
+compiled into the imquisitor-line binary. LINE is a trademark of LY
+Corporation; this project is not affiliated with or endorsed by LY
+Corporation.
+
+Other dependencies: github.com/rs/zerolog (MIT), github.com/skip2/go-qrcode
+(MIT), golang.org/x/crypto and golang.org/x/net (BSD-3-Clause).

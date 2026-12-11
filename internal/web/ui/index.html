@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>LINE</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style nonce="{{NONCE}}">
+:root {
+  --bg: #ffffff; --bg2: #f4f5f7; --bg3: #e9ebee; --fg: #1d1f23; --fg2: #6b7079;
+  --line: #e2e4e8; --accent: #06c755; --accent-fg: #ffffff; --mine: #8de08d; --mine-fg: #10240f;
+  --theirs: #eceef1; --danger: #d93025; --warn-bg: #fff4d6; --warn-fg: #6b4e00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17191c; --bg2: #1f2226; --bg3: #2a2e33; --fg: #e8eaed; --fg2: #9aa0a6;
+    --line: #2f3338; --accent: #06c755; --accent-fg: #ffffff; --mine: #1f6b35; --mine-fg: #e8f5e9;
+    --theirs: #2a2e33; --danger: #f28b82; --warn-bg: #3d3214; --warn-fg: #f6d68b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", sans-serif;
+  background: var(--bg); color: var(--fg); overflow: hidden; }
+button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 14px;
+  background: var(--accent); color: var(--accent-fg); }
+button.secondary { background: var(--bg3); color: var(--fg); }
+button:disabled { opacity: .5; cursor: default; }
+input, textarea { font: inherit; color: var(--fg); background: var(--bg2); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; outline: none; }
+input:focus, textarea:focus { border-color: var(--accent); }
+.hidden { display: none !important; }
+
+/* Login */
+#login { height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+.card { width: 100%; max-width: 380px; text-align: center; }
+.card h1 { font-size: 22px; margin: 12px 0 4px; }
+.card .sub { color: var(--fg2); margin: 0 0 20px; }
+.tabs { display: flex; gap: 4px; background: var(--bg2); border-radius: 10px; padding: 4px; margin-bottom: 18px; }
+.tabs button { flex: 1; background: transparent; color: var(--fg2); padding: 6px; }
+.tabs button.active { background: var(--bg); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+#qr-box { width: 260px; height: 260px; margin: 0 auto 14px; border-radius: 12px; background: #fff;
+  display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--line); }
+#qr-box img { width: 100%; height: 100%; image-rendering: pixelated; }
+#qr-placeholder { color: #6b7079; padding: 20px; }
+#pin { font-size: 40px; letter-spacing: 8px; font-weight: 600; margin: 12px 0; }
+.form { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.msg { margin: 10px 0; color: var(--fg2); }
+.error { color: var(--danger); }
+.fine { font-size: 12px; color: var(--fg2); margin-top: 22px; }
+
+/* Main */
+#main { height: 100%; display: flex; flex-direction: column; }
+#notice { background: var(--warn-bg); color: var(--warn-fg); padding: 8px 14px; font-size: 13px; }
+#panes { flex: 1; display: flex; min-height: 0; }
+#sidebar { width: 300px; min-width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg2); }
+#me { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; }
+#me .name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg2); flex: none; }
+.dot.on { background: var(--accent); }
+#logout { padding: 4px 10px; font-size: 12px; }
+#search { margin: 0 12px 8px; }
+#chats { flex: 1; overflow-y: auto; }
+.chat { display: flex; gap: 10px; padding: 8px 12px; cursor: pointer; align-items: center; }
+.chat:hover { background: var(--bg3); }
+.chat.active { background: var(--bg3); }
+.avatar { width: 40px; height: 40px; border-radius: 50%; flex: none; background: var(--bg3); color: var(--fg2);
+  display: flex; align-items: center; justify-content: center; font-weight: 600; overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.chat .body { flex: 1; min-width: 0; }
+.chat .top { display: flex; gap: 6px; align-items: baseline; }
+.chat .title { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat .time { font-size: 11px; color: var(--fg2); flex: none; }
+.chat .bottom { display: flex; gap: 6px; align-items: center; }
+.chat .preview { flex: 1; color: var(--fg2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { background: var(--accent); color: var(--accent-fg); border-radius: 10px; font-size: 11px; font-weight: 600;
+  padding: 1px 7px; flex: none; }
+#conv { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#conv-header { padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; display: flex; gap: 10px; align-items: center; }
+#messages { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; }
+.empty { margin: auto; color: var(--fg2); text-align: center; }
+.day { align-self: center; font-size: 11px; color: var(--fg2); margin: 10px 0 4px; }
+.m { max-width: 72%; display: flex; flex-direction: column; align-self: flex-start; }
+.m.me { align-self: flex-end; align-items: flex-end; }
+.m .sender { font-size: 11px; color: var(--fg2); margin: 6px 0 2px 4px; }
+.m .row { display: flex; align-items: flex-end; gap: 6px; }
+.m.me .row { flex-direction: row-reverse; }
+.bubble { background: var(--theirs); padding: 7px 11px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
+.m.me .bubble { background: var(--mine); color: var(--mine-fg); }
+.bubble.ph { font-style: italic; opacity: .75; }
+.bubble a { color: inherit; }
+.m .t { font-size: 10px; color: var(--fg2); flex: none; }
+#composer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-end; }
+#text { flex: 1; resize: none; max-height: 160px; min-height: 38px; }
+#send-error { color: var(--danger); font-size: 12px; padding: 0 14px 6px; }
+</style>
+</head>
+<body>
+<div id="login" class="hidden">
+  <div class="card">
+    <img src="/favicon.svg" width="56" height="56" alt="">
+    <h1>LINE for IMquisitor</h1>
+    <p class="sub">Unofficial. Logging in here uses LINE's Chrome-extension slot and logs out a LINE Chrome or PC session.</p>
+    <div class="tabs" id="tabs">
+      <button data-tab="qr" class="active">QR code</button>
+      <button data-tab="email">Email</button>
+    </div>
+    <div id="tab-qr">
+      <div id="qr-box"><div id="qr-placeholder">The QR code will appear here.</div><img id="qr-img" class="hidden" alt="LINE login QR code"></div>
+      <div id="qr-msg" class="msg">Scan the code with the LINE app on your phone.</div>
+      <button id="qr-start">Show QR code</button>
+    </div>
+    <div id="tab-email" class="hidden">
+      <form class="form" id="email-form">
+        <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+        <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+        <button type="submit" id="email-start">Log in</button>
+      </form>
+    </div>
+    <div id="pin-box" class="hidden">
+      <div class="msg">Enter this PIN in the LINE app on your phone:</div>
+      <div id="pin"></div>
+    </div>
+    <div id="login-msg" class="msg"></div>
+    <button id="login-cancel" class="secondary hidden">Cancel</button>
+    <div class="fine">Your session is stored only on this computer.</div>
+  </div>
+</div>
+
+<div id="main" class="hidden">
+  <div id="notice" class="hidden"></div>
+  <div id="panes">
+    <div id="sidebar">
+      <div id="me"><span class="dot" id="conn" title="Disconnected"></span><span class="name" id="me-name"></span>
+        <button class="secondary" id="logout">Log out</button></div>
+      <input id="search" type="search" placeholder="Search chats">
+      <div id="chats"></div>
+    </div>
+    <div id="conv">
+      <div id="conv-header" class="hidden"><div class="avatar" id="conv-avatar"></div><span id="conv-name"></span></div>
+      <div id="messages"><div class="empty">Select a chat</div></div>
+      <div id="send-error" class="hidden"></div>
+      <form id="composer" class="hidden">
+        <textarea id="text" rows="1" placeholder="Message"></textarea>
+        <button type="submit" id="send">Send</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{NONCE}}">
+"use strict";
+const $ = (id) => document.getElementById(id);
+let status = null, chats = [], openChat = null, messages = [], qrSeq = -1, loginTab = "qr";
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// Text with clickable http(s) links, built without innerHTML.
+function linkified(text) {
+  const frag = document.createDocumentFragment();
+  const re = /https?:\/\/[^\s<>"]+/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    let url = m[0].replace(/[.,;:!?)\]]+$/, "");
+    frag.append(text.slice(last, m.index));
+    const a = el("a", "", url);
+    a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    frag.append(a);
+    last = m.index + url.length;
+    re.lastIndex = last;
+  }
+  frag.append(text.slice(last));
+  return frag;
+}
+
+function fmtTime(ms, withDate) {
+  if (!ms) return "";
+  const d = new Date(ms), now = new Date();
+  const hm = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  if (!withDate) return hm;
+  if (d.toDateString() === now.toDateString()) return hm;
+  return d.toLocaleDateString([], {month: "short", day: "numeric"});
+}
+
+function avatarEl(chat, target) {
+  const a = target || el("div", "avatar");
+  a.replaceChildren();
+  a.textContent = (chat.name || "?").trim().charAt(0).toUpperCase();
+  if (chat.has_avatar) {
+    const img = new Image();
+    img.alt = "";
+    img.onload = () => a.replaceChildren(img);
+    img.src = "/api/avatar/" + encodeURIComponent(chat.id);
+  }
+  return a;
+}
+
+function setTitle(title) { if (title && document.title !== title) document.title = title; }
+
+async function refreshState() {
+  status = await api("/api/state");
+  setTitle(status.title);
+  renderState();
+  if (status.logged_in) await refreshChats();
+}
+
+function renderState() {
+  $("login").classList.toggle("hidden", status.logged_in);
+  $("main").classList.toggle("hidden", !status.logged_in);
+  $("notice").textContent = status.notice || "";
+  $("notice").classList.toggle("hidden", !status.notice);
+  if (status.logged_in) {
+    $("me-name").textContent = status.name || "";
+    $("conn").classList.toggle("on", status.connected);
+    $("conn").title = status.connected ? "Connected" : "Connecting…";
+    return;
+  }
+  const l = status.login, busy = l.step !== "idle" && l.step !== "error";
+  if (l.method && busy) selectTab(l.method);
+  $("tabs").classList.toggle("hidden", busy);
+  $("qr-start").classList.toggle("hidden", busy);
+  $("email-start").disabled = busy;
+  $("login-cancel").classList.toggle("hidden", !busy);
+  $("pin-box").classList.toggle("hidden", l.step !== "pin");
+  $("pin").textContent = l.pin || "";
+  const showQR = l.method === "qr" && l.step === "qr";
+  $("qr-img").classList.toggle("hidden", !showQR);
+  $("qr-placeholder").classList.toggle("hidden", showQR);
+  if (showQR && l.qr_seq !== qrSeq) { qrSeq = l.qr_seq; $("qr-img").src = "/api/login/qr.png?seq=" + qrSeq; }
+  const msg = $("login-msg");
+  msg.className = "msg" + (l.step === "error" ? " error" : "");
+  msg.textContent = {
+    starting: "Contacting LINE…",
+    qr: "Waiting for the scan…",
+    pin: l.method === "email" && !l.pin ? "Confirm the login in the LINE app on your phone." : "",
+    finishing: "Finishing login…",
+    error: l.error || "Login failed.",
+  }[l.step] || (status.notice || "");
+}
+
+function selectTab(tab) {
+  loginTab = tab;
+  for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === tab);
+  $("tab-qr").classList.toggle("hidden", tab !== "qr");
+  $("tab-email").classList.toggle("hidden", tab !== "email");
+}
+
+async function refreshChats() {
+  chats = await api("/api/chats");
+  renderChats();
+}
+
+function renderChats() {
+  const q = $("search").value.trim().toLowerCase();
+  const list = $("chats");
+  list.replaceChildren();
+  for (const c of chats) {
+    if (q && !c.name.toLowerCase().includes(q)) continue;
+    const row = el("div", "chat" + (openChat && openChat.id === c.id ? " active" : ""));
+    row.append(avatarEl(c));
+    const body = el("div", "body"), top = el("div", "top"), bottom = el("div", "bottom");
+    top.append(el("span", "title", c.name), el("span", "time", fmtTime(c.last_time, true)));
+    bottom.append(el("span", "preview", c.preview || ""));
+    if (c.unread > 0) bottom.append(el("span", "badge", c.unread > 99 ? "99+" : String(c.unread)));
+    body.append(top, bottom);
+    row.append(body);
+    row.onclick = () => selectChat(c.id);
+    list.append(row);
+  }
+  if (openChat) {
+    const c = chats.find((x) => x.id === openChat.id);
+    if (c) { openChat = c; $("conv-name").textContent = c.name; }
+  }
+}
+
+async function selectChat(id) {
+  const chat = chats.find((c) => c.id === id);
+  if (!chat) return;
+  openChat = chat;
+  messages = [];
+  $("conv-header").classList.remove("hidden");
+  $("composer").classList.remove("hidden");
+  $("send-error").classList.add("hidden");
+  $("conv-name").textContent = chat.name;
+  avatarEl(chat, $("conv-avatar"));
+  $("messages").replaceChildren(el("div", "empty", "Loading…"));
+  renderChats();
+  try {
+    const msgs = await api("/api/chats/" + encodeURIComponent(id) + "/messages");
+    if (!openChat || openChat.id !== id) return;
+    messages = msgs;
+    renderMessages(true);
+    markRead();
+  } catch (e) {
+    $("messages").replaceChildren(el("div", "empty error", "Could not load messages: " + e.message));
+  }
+  $("text").focus();
+}
+
+function renderMessages(scroll) {
+  const box = $("messages");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.replaceChildren();
+  if (!messages.length) box.append(el("div", "empty", "No recent messages"));
+  let lastDay = "", lastSender = "";
+  for (const m of messages) {
+    const day = new Date(m.time).toDateString();
+    if (day !== lastDay) {
+      box.append(el("div", "day", new Date(m.time).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric"})));
+      lastDay = day; lastSender = "";
+    }
+    const wrap = el("div", "m" + (m.from_me ? " me" : ""));
+    if (openChat.group && !m.from_me && m.from !== lastSender) wrap.append(el("div", "sender", m.sender_name));
+    lastSender = m.from;
+    const row = el("div", "row"), bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
+    if (m.placeholder) bubble.textContent = m.text; else bubble.append(linkified(m.text));
+    row.append(bubble, el("span", "t", fmtTime(m.time)));
+    wrap.append(row);
+    box.append(wrap);
+  }
+  if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function chatVisible(id) {
+  return openChat && openChat.id === id && document.visibilityState === "visible" && document.hasFocus();
+}
+
+let readTimer = null;
+function markRead() {
+  if (!openChat || !chatVisible(openChat.id)) return;
+  const c = chats.find((x) => x.id === openChat.id);
+  if (c && c.unread === 0 && !markRead.force) return;
+  clearTimeout(readTimer);
+  const id = openChat.id;
+  readTimer = setTimeout(() => api("/api/chats/" + encodeURIComponent(id) + "/read", {}).catch(() => {}), 300);
+}
+
+function notify(evt) {
+  if (!("Notification" in window)) return;
+  const m = evt.message;
+  const title = evt.group && evt.chat_name ? m.sender_name + " · " + evt.chat_name : m.sender_name;
+  try {
+    const n = new Notification(title, {body: m.text});
+    n.onclick = () => { window.focus(); selectChat(evt.chat); };
+  } catch (e) { /* notifications unavailable */ }
+}
+
+function onEvent(evt) {
+  switch (evt.type) {
+  case "status": refreshState().catch(() => {}); break;
+  case "chats": if (status && status.logged_in) refreshChats().catch(() => {}); break;
+  case "unread": setTitle(evt.title); break;
+  case "message": {
+    const m = evt.message;
+    if (openChat && openChat.id === evt.chat && !messages.some((x) => x.id === m.id)) {
+      messages.push(m);
+      messages.sort((a, b) => a.time - b.time);
+      renderMessages(m.from_me);
+    }
+    if (evt.notify) {
+      if (chatVisible(evt.chat)) { markRead.force = true; markRead(); markRead.force = false; }
+      else notify(evt);
+    }
+    break;
+  }
+  case "unsend":
+    if (openChat && openChat.id === evt.chat) {
+      messages = messages.filter((x) => x.id !== evt.id);
+      renderMessages(false);
+    }
+    break;
+  }
+}
+
+let events = null;
+function connectEvents() {
+  if (events) events.close();
+  events = new EventSource("/api/events");
+  events.onopen = () => {
+    refreshState().then(() => { if (openChat) selectChat(openChat.id); }).catch(() => {});
+  };
+  events.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
+}
+
+async function send(e) {
+  e.preventDefault();
+  const input = $("text"), text = input.value;
+  if (!openChat || !text.trim()) return;
+  const id = openChat.id;
+  $("send").disabled = true;
+  $("send-error").classList.add("hidden");
+  try {
+    const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", {text});
+    input.value = ""; autosize();
+    if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
+      messages.push(m); renderMessages(true);
+    }
+  } catch (err) {
+    $("send-error").textContent = "Not sent: " + err.message;
+    $("send-error").classList.remove("hidden");
+  } finally {
+    $("send").disabled = false;
+    input.focus();
+  }
+}
+
+function autosize() {
+  const t = $("text");
+  t.style.height = "auto";
+  t.style.height = Math.min(t.scrollHeight + 2, 160) + "px";
+}
+
+async function loginAction(fn) {
+  try { status = await fn(); renderState(); }
+  catch (e) { $("login-msg").className = "msg error"; $("login-msg").textContent = e.message; }
+}
+
+$("tabs").onclick = (e) => { if (e.target.dataset.tab) selectTab(e.target.dataset.tab); };
+$("qr-start").onclick = () => loginAction(() => api("/api/login/qr", {}));
+$("email-form").onsubmit = (e) => {
+  e.preventDefault();
+  const password = $("password").value;
+  $("password").value = "";
+  loginAction(() => api("/api/login/email", {email: $("email").value, password}));
+};
+$("login-cancel").onclick = () => loginAction(() => api("/api/login/cancel", {}));
+$("logout").onclick = () => {
+  if (!confirm("Log out of LINE?")) return;
+  openChat = null; messages = [];
+  loginAction(() => api("/api/logout", {}));
+};
+$("search").oninput = renderChats;
+$("composer").onsubmit = send;
+$("text").oninput = autosize;
+$("text").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
+};
+window.addEventListener("focus", () => markRead());
+document.addEventListener("visibilitychange", () => markRead());
+if ("Notification" in window && Notification.permission === "default") {
+  try { Notification.requestPermission(); } catch (e) { /* ignore */ }
+}
+connectEvents();
+</script>
+</body>
+</html>

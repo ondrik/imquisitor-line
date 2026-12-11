@@ -1,0 +1,121 @@
+# imquisitor-line
+
+A small local helper that lets you use **LINE** inside
+[IMquisitor](https://github.com/ondrik/imquisitor). LINE has no web client,
+so this program talks to LINE itself and serves a web UI on `127.0.0.1` that
+you add to IMquisitor as a *Custom* service.
+
+> **Unofficial and private.** This is not affiliated with LINE / LY
+> Corporation. It logs in the way LINE's **Chrome extension** does (using
+> [beeper/line](https://github.com/beeper/line)), so it takes LINE's single
+> extension/PC slot: logging in here logs out a LINE Chrome or PC session,
+> and vice versa. Using unofficial clients may violate LINE's terms of
+> service and could get the account restricted. Keep this repository private
+> and use it only with your own account.
+
+## What works
+
+- Login with a QR code (shown in the page; then a PIN on your phone), or
+  with email and password. LINE's end-to-end encryption ("Letter Sealing")
+  keychain is exported at login, like the Chrome extension does.
+- Chat list (1:1 chats, groups, rooms) with names, pictures, previews and
+  unread counts.
+- Recent messages of a chat, decrypted; live updates; sending text (end-to-end
+  encrypted when the chat uses Letter Sealing); marking a chat read when you
+  open it.
+- Non-text messages are shown as placeholders such as `[Sticker]`, `[Image]`
+  or `[File: name.pdf]`. Messages that can't be decrypted show
+  `[Could not decrypt]`.
+- The page title is `(N) LINE` with N unread messages (IMquisitor shows it as
+  a badge), and new messages trigger `new Notification(...)`, which IMquisitor
+  turns into macOS notifications. No notification is shown for the chat you
+  are looking at.
+- Phone notifications stay on (the Chrome extension turns them off by
+  default; this helper turns them back on at every connect, like beeper/line).
+
+Not supported: sending media/stickers, reactions, replies, older history than
+the last 50 messages, creating chats, and sending the very first message of a
+group that has no encryption key yet (send that one from the LINE app).
+
+## Build
+
+Requires Go 1.27 or newer (pure Go, no cgo).
+
+```sh
+go build -o imquisitor-line .
+# cross-compile for macOS:
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o imquisitor-line-darwin-arm64 .
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o imquisitor-line-darwin-amd64 .
+```
+
+CI (GitHub Actions on `ubuntu-latest`) runs `go vet`, `go test` and uploads an
+artifact `imquisitor-line` with `darwin-arm64`, `darwin-amd64` and
+`linux-amd64` binaries:
+
+```sh
+gh run download <run-id> -R ondrik/imquisitor-line -n imquisitor-line -D ~/Downloads/imquisitor-line
+chmod +x ~/Downloads/imquisitor-line/imquisitor-line-darwin-arm64
+```
+
+## Run
+
+```sh
+./imquisitor-line            # serve (prints the URL to use)
+./imquisitor-line url        # print the URL again
+```
+
+Flags: `-addr 127.0.0.1:29320` (loopback only), `-data DIR`, `-debug`.
+
+To start it automatically at login (macOS):
+
+```sh
+mkdir -p ~/bin && mv imquisitor-line-darwin-arm64 ~/bin/imquisitor-line
+~/bin/imquisitor-line install-agent     # writes and loads the LaunchAgent
+~/bin/imquisitor-line uninstall-agent   # removes it
+```
+
+The LaunchAgent is `~/Library/LaunchAgents/io.github.ondrik.imquisitor-line.plist`
+(`RunAtLoad`, `KeepAlive`); it points at the binary's current path, so move the
+binary to its final place first. The log goes to `imquisitor-line.log` in the
+data directory.
+
+## Add to IMquisitor
+
+1. Run `imquisitor-line url` and copy the URL, e.g.
+   `http://127.0.0.1:29320/?key=…`.
+2. In IMquisitor, add a **Custom** service with that URL.
+3. Log in with the QR code: in the LINE app on your phone, open the QR code
+   reader (e.g. *Home → Add friends → QR code*), scan the code and enter the
+   PIN shown on the page.
+
+The `key` in the URL is a random secret created on first run; the page trades
+it for a cookie. Anyone who has it can read and send your LINE messages, so
+don't share it. To change it, stop the helper, delete the `secret` file in the
+data directory and update the URL in IMquisitor.
+
+## Data and security
+
+- Data directory: `~/Library/Application Support/IMquisitor-LINE` on macOS,
+  `$XDG_DATA_HOME/imquisitor-line` (default `~/.local/share/imquisitor-line`)
+  elsewhere. Directory mode 0700, files 0600.
+- `session.json` holds the LINE access and refresh tokens, the login
+  certificate (lets a later login skip the PIN) and your exported end-to-end
+  encryption private keys. **It is not stored in the macOS Keychain** in this
+  version; protect it like a password. Your LINE password is never stored.
+- The server only listens on 127.0.0.1, rejects requests whose `Host` isn't
+  `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding), requires the
+  secret cookie (HttpOnly, SameSite=Strict) on every page and API call, and
+  checks `Origin` on every state-changing request. The page has a strict
+  Content Security Policy and renders messages as text.
+- Tokens and message contents are not logged.
+- When LINE ends the session (for example after a login elsewhere), log in
+  again in the page. There is no automatic re-login with a password.
+
+## Credits
+
+The LINE protocol, login and encryption code come from
+[beeper/line](https://github.com/beeper/line) (MIT, Tulir Asokan), used as a Go
+module; this helper's session logic mirrors its `pkg/connector`. See
+[NOTICE](NOTICE).
+
+License: MIT, see [LICENSE](LICENSE).
