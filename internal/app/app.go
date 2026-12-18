@@ -68,6 +68,9 @@ type App struct {
 	avatarCache map[string]avatar
 
 	media *mediaStore
+
+	flowMu     sync.Mutex
+	mediaFlows map[string]mediaFlow
 }
 
 type chatEntry struct {

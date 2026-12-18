@@ -2,8 +2,11 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,9 +25,10 @@ const (
 )
 
 type fakeBackend struct {
-	mu   sync.Mutex
-	sent []string
-	hub  *app.Hub
+	mu    sync.Mutex
+	sent  []string
+	files []string
+	hub   *app.Hub
 }
 
 func (f *fakeBackend) Status() app.Status {
@@ -44,6 +48,12 @@ func (f *fakeBackend) Send(_ context.Context, chat, text string) (*app.Message, 
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, chat+":"+text)
 	return &app.Message{ID: "m2", Text: text}, nil
+}
+func (f *fakeBackend) SendFile(_ context.Context, chat, name string, data []byte) (*app.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files = append(f.files, chat+":"+name+":"+string(data))
+	return &app.Message{ID: "m3", Text: "[Image]", Placeholder: true, Media: &app.MediaInfo{Kind: "image"}}, nil
 }
 func (f *fakeBackend) MarkRead(context.Context, string) error { return nil }
 func (f *fakeBackend) Avatar(context.Context, string) ([]byte, string, error) {
@@ -298,5 +308,145 @@ func TestMediaSaveDisposition(t *testing.T) {
 	rec := do(s, http.MethodGet, "/api/media/m1?save=clip%20%22x%22.mp4", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
 	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="clip \"x\".mp4"` {
 		t.Errorf("disposition = %q", got)
+	}
+}
+
+func multipartBody(t *testing.T, field, name string, data []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if err := mw.WriteField("note", "ignored"); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := mw.CreateFormFile(field, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(data)
+	_ = mw.Close()
+	return &buf, mw.FormDataContentType()
+}
+
+func postFile(s *Server, target string, body io.Reader, contentType, origin string, unknownLength bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, target, body)
+	req.Host = "127.0.0.1:29999"
+	req.Header.Set("Content-Type", contentType)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	if unknownLength {
+		req.ContentLength = -1
+	}
+	req.AddCookie(cookie())
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func jsonErrorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("error Content-Type %q", ct)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == "" {
+		t.Errorf("error body %q: %v", rec.Body.String(), err)
+	}
+	return body.Error
+}
+
+func TestSendFile(t *testing.T) {
+	s, fb := newTestServer()
+	const origin = "http://127.0.0.1:29999"
+	body, ct := multipartBody(t, "file", "photo.png", []byte("PNGDATA"))
+	rec := postFile(s, "/api/chats/u1/files", body, ct, origin, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("send file: %d %s", rec.Code, rec.Body.String())
+	}
+	var msg app.Message
+	if err := json.Unmarshal(rec.Body.Bytes(), &msg); err != nil || msg.ID != "m3" || msg.Media == nil || msg.Media.Kind != "image" {
+		t.Errorf("response %s: %v", rec.Body.String(), err)
+	}
+	if len(fb.files) != 1 || fb.files[0] != "u1:photo.png:PNGDATA" {
+		t.Errorf("backend got %v", fb.files)
+	}
+
+	// Without the right Origin, or without the cookie, nothing is sent.
+	for _, o := range []string{"", "http://evil.example", "http://127.0.0.1:1234", "null"} {
+		body, ct := multipartBody(t, "file", "x.txt", []byte("x"))
+		if rec := postFile(s, "/api/chats/u1/files", body, ct, o, false); rec.Code != http.StatusForbidden {
+			t.Errorf("origin %q: %d", o, rec.Code)
+		}
+	}
+	body, ct = multipartBody(t, "file", "x.txt", []byte("x"))
+	req := httptest.NewRequest(http.MethodPost, "/api/chats/u1/files", body)
+	req.Host = "127.0.0.1:29999"
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("Origin", origin)
+	noCookie := httptest.NewRecorder()
+	s.ServeHTTP(noCookie, req)
+	if noCookie.Code != http.StatusUnauthorized {
+		t.Errorf("no cookie: %d", noCookie.Code)
+	}
+
+	body, ct = multipartBody(t, "file", "x.txt", []byte("x"))
+	if rec := postFile(s, "/api/chats/nope/files", body, ct, origin, false); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown chat: %d", rec.Code)
+	} else {
+		jsonErrorOf(t, rec)
+	}
+	if rec := postFile(s, "/api/chats/u1/files", strings.NewReader(`{"text":"x"}`), "application/json", origin, false); rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("JSON body: %d", rec.Code)
+	}
+	body, ct = multipartBody(t, "other", "x.txt", []byte("x"))
+	if rec := postFile(s, "/api/chats/u1/files", body, ct, origin, false); rec.Code != http.StatusBadRequest {
+		t.Errorf("no file part: %d", rec.Code)
+	}
+	body, ct = multipartBody(t, "file", "empty.txt", nil)
+	if rec := postFile(s, "/api/chats/u1/files", body, ct, origin, false); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty file: %d", rec.Code)
+	}
+	if len(fb.files) != 1 {
+		t.Errorf("rejected requests reached the backend: %v", fb.files)
+	}
+}
+
+func TestSendFileSizeLimit(t *testing.T) {
+	s, fb := newTestServer()
+	const origin = "http://127.0.0.1:29999"
+	exact := bytes.Repeat([]byte("a"), maxUploadBytes)
+	body, ct := multipartBody(t, "file", "max.bin", exact)
+	if rec := postFile(s, "/api/chats/u1/files", body, ct, origin, true); rec.Code != http.StatusOK {
+		t.Fatalf("file of exactly the limit: %d %s", rec.Code, rec.Body.String())
+	}
+	big := append(exact, 'b')
+	for _, unknownLength := range []bool{false, true} {
+		body, ct := multipartBody(t, "file", "big.bin", big)
+		rec := postFile(s, "/api/chats/u1/files", body, ct, origin, unknownLength)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("too large (unknown length %v): %d", unknownLength, rec.Code)
+			continue
+		}
+		if msg := jsonErrorOf(t, rec); !strings.Contains(msg, "50 MB") {
+			t.Errorf("error %q", msg)
+		}
+	}
+	// A huge declared length is refused before reading the body.
+	body, ct = multipartBody(t, "file", "x.txt", []byte("x"))
+	req := httptest.NewRequest(http.MethodPost, "/api/chats/u1/files", body)
+	req.Host = "127.0.0.1:29999"
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("Origin", origin)
+	req.AddCookie(cookie())
+	req.ContentLength = 1 << 30
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("huge Content-Length: %d", rec.Code)
+	}
+	if len(fb.files) != 1 {
+		t.Errorf("backend got %d files", len(fb.files))
 	}
 }

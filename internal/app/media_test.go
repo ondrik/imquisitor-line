@@ -2,36 +2,20 @@ package app
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/sha256"
 	"encoding/base64"
-	"io"
 	"testing"
-
-	"golang.org/x/crypto/hkdf"
 
 	"github.com/beeper/line/pkg/line"
 )
 
-// encryptMedia is the inverse of decryptMedia (as LINE / the connector encrypt).
-func encryptMedia(t *testing.T, plain, km []byte) []byte {
-	derived := make([]byte, 76)
-	if _, err := io.ReadFull(hkdf.New(sha256.New, km, nil, []byte("FileEncryption")), derived); err != nil {
-		t.Fatal(err)
-	}
-	block, _ := aes.NewCipher(derived[:32])
-	counter := make([]byte, 16)
-	copy(counter, derived[64:76])
-	out := make([]byte, len(plain), len(plain)+32)
-	cipher.NewCTR(block, counter).XORKeyStream(out, plain)
-	return append(out, make([]byte, 32)...) // HMAC is not checked
-}
-
 func TestDecryptMedia(t *testing.T) {
 	km := bytes.Repeat([]byte{7}, 32)
 	plain := []byte("\xff\xd8\xff\xe0 fake jpeg")
-	got, err := decryptMedia(encryptMedia(t, plain, km), base64.StdEncoding.EncodeToString(km))
+	enc, err := encryptMediaWithKey(plain, base64.StdEncoding.EncodeToString(km))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decryptMedia(enc, base64.StdEncoding.EncodeToString(km))
 	if err != nil || !bytes.Equal(got, plain) {
 		t.Fatalf("decryptMedia = %q, %v", got, err)
 	}

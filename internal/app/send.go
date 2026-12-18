@@ -15,6 +15,149 @@ import (
 
 const maxTextLength = 10000
 
+// outgoing is the encryption decision for one message being sent.
+type outgoing struct {
+	chatID, self string
+	group, plain bool
+	mgr          *e2ee.Manager
+	peerRaw      int
+	peerPub      string
+}
+
+// prepareOutgoing decides whether a message to chatID is end-to-end
+// encrypted: not when the account, the peer or the group has Letter Sealing
+// off. It mirrors the connector's HandleMatrixMessage.
+func (a *App) prepareOutgoing(ctx context.Context, chatID string) (*outgoing, error) {
+	a.mu.Lock()
+	known := a.chats[chatID] != nil
+	a.mu.Unlock()
+	if !known {
+		return nil, errUnknownChat
+	}
+	o := &outgoing{chatID: chatID, self: a.selfMid(), mgr: a.currentE2EE(), group: isGroupMID(chatID)}
+	if o.self == "" {
+		return nil, errNotLoggedIn
+	}
+	o.plain = a.noE2EE()
+	if !o.plain && o.mgr == nil {
+		return nil, errors.New("LINE encryption is not ready yet")
+	}
+	if !o.plain {
+		if o.group {
+			o.plain = a.isGroupNoE2EE(chatID)
+		} else {
+			var err error
+			o.peerRaw, o.peerPub, err = a.ensurePeerKey(ctx, o.mgr, chatID)
+			if line.IsNoUsableE2EEPublicKey(err) {
+				o.plain = true
+			} else if err != nil {
+				return nil, fmt.Errorf("failed to get peer key: %w", err)
+			}
+		}
+	}
+	if !o.plain && o.group {
+		err := a.fetchGroupKey(ctx, o.mgr, chatID, 0)
+		switch {
+		case err == nil:
+		case line.IsMemberSettingsOff(err) || line.IsNoUsableE2EEGroupKey(err):
+			// A member has Letter Sealing off, so the group isn't encrypted.
+			a.markGroupNoE2EE(chatID)
+			o.plain = true
+		case errors.Is(err, line.ErrGroupKeyNotFound):
+			// The connector registers a new group key here; this helper
+			// leaves that to the official apps.
+			return nil, errors.New("this group has no encryption key yet; send the first message from the LINE app")
+		default:
+			return nil, fmt.Errorf("failed to get group key: %w", err)
+		}
+	}
+	return o, nil
+}
+
+// encrypt encrypts an E2EE payload ({"text":…} or a media payload).
+func (o *outgoing) encrypt(contentType int, payload []byte) ([]string, error) {
+	if o.group {
+		return o.mgr.EncryptGroupMessageRaw(o.chatID, o.self, contentType, payload)
+	}
+	myRaw, myKeyID, err := o.mgr.MyKeyIDs()
+	if err != nil {
+		return nil, fmt.Errorf("missing own E2EE key: %w", err)
+	}
+	return o.mgr.EncryptMessageV2Raw(o.chatID, o.self, myKeyID, o.peerPub, myRaw, o.peerRaw, contentType, payload)
+}
+
+func setChunks(msg *line.Message, chunks []string) {
+	msg.Chunks = chunks
+	msg.ContentMetadata["e2eeVersion"] = strconv.Itoa(e2ee.ChunksVersion(chunks))
+}
+
+// newOutgoingMessage returns a LINE message from self to the chat.
+func (o *outgoing) newMessage(contentType int, now int64) *line.Message {
+	return &line.Message{
+		ID:              fmt.Sprintf("local-%d", now),
+		From:            o.self,
+		To:              o.chatID,
+		ToType:          toTypeFor(o.chatID),
+		CreatedTime:     json.Number(strconv.FormatInt(now, 10)),
+		ContentType:     contentType,
+		HasContent:      contentType != contentText && contentType != contentLocation,
+		ContentMetadata: map[string]string{},
+	}
+}
+
+// deliver sends msg (already encrypted unless o.plain). When a 1:1 peer
+// rotated their key, it renegotiates and retries once with payload
+// re-encrypted.
+func (a *App) deliver(ctx context.Context, o *outgoing, msg *line.Message, payload []byte) (*line.Message, error) {
+	send := func() (*line.Message, error) {
+		seq := a.nextReqSeq(true)
+		return callResult(a, ctx, func(c *line.Client) (*line.Message, error) {
+			return c.SendMessage(seq, msg)
+		})
+	}
+	sent, err := send()
+	if err != nil && !o.group && !o.plain && line.IsE2EEReceiverKeyRejected(err) {
+		a.forgetPeerKey(o.chatID, o.peerRaw)
+		newRaw, newPub, errPeer := a.ensurePeerKey(ctx, o.mgr, o.chatID)
+		if errPeer == nil && newRaw != o.peerRaw {
+			o.peerRaw, o.peerPub = newRaw, newPub
+			chunks, errEnc := o.encrypt(msg.ContentType, payload)
+			if errEnc == nil {
+				setChunks(msg, chunks)
+				sent, err = send()
+			}
+		}
+	}
+	return sent, err
+}
+
+// sentMessage builds the UI message for something just sent.
+func sentMessage(o *outgoing, msg, sent *line.Message, now int64) Message {
+	m := Message{ID: msg.ID, ChatID: o.chatID, From: o.self, SenderName: "You", FromMe: true, Time: now}
+	if sent != nil && sent.ID != "" {
+		m.ID = sent.ID
+		if t, err := sent.CreatedTime.Int64(); err == nil && t > 0 {
+			m.Time = t
+		}
+	}
+	return m
+}
+
+// recordSent adds a message the user sent to its chat and updates the list.
+func (a *App) recordSent(m Message) {
+	a.mu.Lock()
+	if chat := a.chats[m.ChatID]; chat != nil {
+		if chat.loaded && !containsMessage(chat.messages, m.ID) {
+			chat.messages = appendMessage(chat.messages, m)
+		}
+		chat.LastTime, chat.lastMsgID, chat.Preview = max(chat.LastTime, m.Time), m.ID, previewText(m)
+	}
+	a.mu.Unlock()
+	a.unread.Clear(m.ChatID)
+	a.publishUnread()
+	a.publishChats()
+}
+
 // Send sends a text message, end-to-end encrypted unless the account, the
 // peer or the group has Letter Sealing off. It mirrors the text path of the
 // connector's HandleMatrixMessage.
@@ -26,130 +169,32 @@ func (a *App) Send(ctx context.Context, chatID, text string) (*Message, error) {
 	if len([]rune(text)) > maxTextLength {
 		return nil, fmt.Errorf("message is longer than %d characters", maxTextLength)
 	}
-	a.mu.Lock()
-	known := a.chats[chatID] != nil
-	a.mu.Unlock()
-	if !known {
-		return nil, errUnknownChat
+	o, err := a.prepareOutgoing(ctx, chatID)
+	if err != nil {
+		return nil, err
 	}
-	self := a.selfMid()
-	if self == "" {
-		return nil, errNotLoggedIn
-	}
-	mgr := a.currentE2EE()
-	group := isGroupMID(chatID)
-
-	plain := a.noE2EE()
-	if !plain && mgr == nil {
-		return nil, errors.New("LINE encryption is not ready yet")
-	}
-	var peerRaw int
-	var peerPub string
-	if !plain {
-		if group {
-			plain = a.isGroupNoE2EE(chatID)
-		} else {
-			var err error
-			peerRaw, peerPub, err = a.ensurePeerKey(ctx, mgr, chatID)
-			if line.IsNoUsableE2EEPublicKey(err) {
-				plain = true
-			} else if err != nil {
-				return nil, fmt.Errorf("failed to get peer key: %w", err)
-			}
-		}
-	}
-	if !plain && group {
-		err := a.fetchGroupKey(ctx, mgr, chatID, 0)
-		switch {
-		case err == nil:
-		case line.IsMemberSettingsOff(err) || line.IsNoUsableE2EEGroupKey(err):
-			// A member has Letter Sealing off, so the group isn't encrypted.
-			a.markGroupNoE2EE(chatID)
-			plain = true
-		case errors.Is(err, line.ErrGroupKeyNotFound):
-			// The connector registers a new group key here; this helper
-			// leaves that to the official apps.
-			return nil, errors.New("this group has no encryption key yet; send the first message from the LINE app")
-		default:
-			return nil, fmt.Errorf("failed to get group key: %w", err)
-		}
-	}
-
-	encrypt := func() ([]string, error) {
-		if group {
-			return mgr.EncryptGroupMessage(chatID, self, text)
-		}
-		myRaw, myKeyID, err := mgr.MyKeyIDs()
-		if err != nil {
-			return nil, fmt.Errorf("missing own E2EE key: %w", err)
-		}
-		return mgr.EncryptMessageV2(chatID, self, myKeyID, peerPub, myRaw, peerRaw, contentText, text)
-	}
-
 	now := time.Now().UnixMilli()
-	msg := &line.Message{
-		ID:              fmt.Sprintf("local-%d", now),
-		From:            self,
-		To:              chatID,
-		ToType:          toTypeFor(chatID),
-		CreatedTime:     json.Number(strconv.FormatInt(now, 10)),
-		ContentType:     contentText,
-		ContentMetadata: map[string]string{},
-	}
-	if plain {
+	msg := o.newMessage(contentText, now)
+	var payload []byte
+	if o.plain {
 		msg.Text = text
 	} else {
-		chunks, err := encrypt()
+		if payload, err = json.Marshal(map[string]string{"text": text}); err != nil {
+			return nil, err
+		}
+		chunks, err := o.encrypt(contentText, payload)
 		if err != nil {
 			return nil, fmt.Errorf("encrypt failed: %w", err)
 		}
-		msg.Chunks = chunks
-		msg.ContentMetadata["e2eeVersion"] = strconv.Itoa(e2ee.ChunksVersion(chunks))
+		setChunks(msg, chunks)
 	}
-
-	send := func() (*line.Message, error) {
-		seq := a.nextReqSeq(true)
-		return callResult(a, ctx, func(c *line.Client) (*line.Message, error) {
-			return c.SendMessage(seq, msg)
-		})
-	}
-	sent, err := send()
-	if err != nil && !group && !plain && line.IsE2EEReceiverKeyRejected(err) {
-		// The peer rotated their key: renegotiate and retry once.
-		a.forgetPeerKey(chatID, peerRaw)
-		newRaw, newPub, errPeer := a.ensurePeerKey(ctx, mgr, chatID)
-		if errPeer == nil && newRaw != peerRaw {
-			peerRaw, peerPub = newRaw, newPub
-			chunks, errEnc := encrypt()
-			if errEnc == nil {
-				msg.Chunks = chunks
-				msg.ContentMetadata["e2eeVersion"] = strconv.Itoa(e2ee.ChunksVersion(chunks))
-				sent, err = send()
-			}
-		}
-	}
+	sent, err := a.deliver(ctx, o, msg, payload)
 	if err != nil {
 		return nil, fmt.Errorf("send failed: %w", err)
 	}
-
-	m := Message{ID: msg.ID, ChatID: chatID, From: self, SenderName: "You", FromMe: true, Time: now, Text: text}
-	if sent != nil && sent.ID != "" {
-		m.ID = sent.ID
-		if t, err := sent.CreatedTime.Int64(); err == nil && t > 0 {
-			m.Time = t
-		}
-	}
-	a.mu.Lock()
-	if chat := a.chats[chatID]; chat != nil {
-		if chat.loaded && !containsMessage(chat.messages, m.ID) {
-			chat.messages = appendMessage(chat.messages, m)
-		}
-		chat.LastTime, chat.lastMsgID, chat.Preview = max(chat.LastTime, m.Time), m.ID, previewText(m)
-	}
-	a.mu.Unlock()
-	a.unread.Clear(chatID)
-	a.publishUnread()
-	a.publishChats()
+	m := sentMessage(o, msg, sent, now)
+	m.Text = text
+	a.recordSent(m)
 	return &m, nil
 }
 

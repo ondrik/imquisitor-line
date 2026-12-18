@@ -16,6 +16,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -38,6 +39,7 @@ type Backend interface {
 	Messages(ctx context.Context, chatID string) ([]app.Message, error)
 	OlderMessages(ctx context.Context, chatID string) ([]app.Message, bool, error)
 	Send(ctx context.Context, chatID, text string) (*app.Message, error)
+	SendFile(ctx context.Context, chatID, name string, data []byte) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
 	Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error)
@@ -81,6 +83,7 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("GET /api/chats/{id}/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/chats/{id}/older", s.handleOlder)
 	s.mux.HandleFunc("POST /api/chats/{id}/send", s.handleSend)
+	s.mux.HandleFunc("POST /api/chats/{id}/files", s.handleSendFile)
 	s.mux.HandleFunc("POST /api/chats/{id}/read", s.handleRead)
 	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
 	s.mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
@@ -288,6 +291,78 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, msg)
 }
 
+// maxUploadBytes caps an uploaded file; the multipart request may be a little
+// bigger.
+const maxUploadBytes = app.MaxFileSize
+
+// handleSendFile sends one file, the multipart/form-data part named "file".
+func (s *Server) handleSendFile(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	tooLarge := func() {
+		jsonError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("file is larger than %d MB", maxUploadBytes>>20))
+	}
+	if r.ContentLength > maxUploadBytes+64<<10 {
+		tooLarge()
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+64<<10)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		jsonError(w, http.StatusUnsupportedMediaType, "expected multipart/form-data")
+		return
+	}
+	var name string
+	var data []byte
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			switch {
+			case errors.As(err, &maxErr):
+				tooLarge()
+			case errors.Is(err, io.EOF):
+				jsonError(w, http.StatusBadRequest, "no file in the request")
+			default:
+				jsonError(w, http.StatusBadRequest, "invalid multipart request")
+			}
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		name = part.FileName()
+		data, err = io.ReadAll(io.LimitReader(part, maxUploadBytes+1))
+		_ = part.Close()
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) || len(data) > maxUploadBytes {
+			tooLarge()
+			return
+		}
+		if err != nil {
+			jsonError(w, http.StatusBadRequest, "invalid multipart request")
+			return
+		}
+		break
+	}
+	if len(data) == 0 {
+		jsonError(w, http.StatusBadRequest, "empty file")
+		return
+	}
+	msg, err := s.backend.SendFile(r.Context(), id, name, data)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.log.Warn().Str("error", app.SanitizeError(err)).Int("size", len(data)).Msg("Sending file failed")
+		}
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, msg)
+}
+
 func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.chatID(w, r)
 	if !ok {
@@ -405,6 +480,12 @@ func (s *Server) apiError(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()[:min(len(err.Error()), 500)]})
+}
+
+func jsonError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

@@ -30,6 +30,18 @@ you add to IMquisitor as a *Custom* service.
   enlarge it). Other non-text messages are shown as placeholders such as
   `[Voice message]` or `[File: name.pdf]`. Messages that can't be decrypted show
   `[Could not decrypt]`.
+- Sending pictures and files: drag them onto the open chat, paste a picture
+  (or copied files) into the message box, or click the paperclip. Each file is
+  sent as its own message (up to 50 MB; a "Sending name…" line shows the
+  progress and any error). JPEG, PNG and GIF pictures (up to 20 MB and
+  100 megapixels) are sent as LINE pictures with a preview; WebP pictures are
+  converted to JPEG (or PNG when transparent) first. Everything else, including
+  videos and bigger pictures, is sent as a LINE file. Media is end-to-end
+  encrypted when the chat uses Letter Sealing and LINE asks for encrypted media
+  uploads, and uploaded plain otherwise (as beeper/line does). If LINE refuses
+  a file type from the Chrome-extension client, the file is sent again inside a
+  `.zip`. Sent pictures show up right away; sent files appear as
+  `[File: name]`.
 - The page title is `(N) LINE` with N unread messages (IMquisitor shows it as
   a badge), and new messages trigger `new Notification(...)`, which IMquisitor
   turns into macOS notifications. No notification is shown for the chat you
@@ -37,7 +49,7 @@ you add to IMquisitor as a *Custom* service.
 - Phone notifications stay on (the Chrome extension turns them off by
   default; this helper turns them back on at every connect, like beeper/line).
 
-Not supported: sending media/stickers, reactions, replies, creating chats, and sending the very first message of a
+Not supported: sending stickers, voice messages and videos as LINE videos (they go as files), reactions, replies, creating chats, and sending the very first message of a
 group that has no encryption key yet (send that one from the LINE app).
 
 ## Build
