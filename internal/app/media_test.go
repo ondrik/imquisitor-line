@@ -62,6 +62,30 @@ func TestMediaInfoFor(t *testing.T) {
 	}
 }
 
+func TestFileMediaInfo(t *testing.T) {
+	a := &App{media: newMediaStore()}
+	enc := &line.Message{ID: "200", ContentType: contentFile, ContentMetadata: map[string]string{
+		"OID": "oid2", "FILE_SIZE": "123456", "FILE_EXPIRE_TIMESTAMP": "1800000000"}}
+	info := a.mediaInfoFor(enc, `{"keyMaterial":"k","fileName":"../paper (1).pdf"}`)
+	if info == nil || info.Kind != "file" || info.Name != "paper (1).pdf" || info.Size != 123456 ||
+		info.Expires != 1800000000000 {
+		t.Fatalf("encrypted file info = %+v", info)
+	}
+	ref := a.media.ref("200")
+	if ref.oid != "oid2" || ref.sid != "emf" || ref.plain || !ref.encrypted || ref.mime != "application/pdf" {
+		t.Errorf("encrypted file ref = %+v", ref)
+	}
+	plain := &line.Message{ID: "201", ContentType: contentFile, ContentMetadata: map[string]string{"FILE_NAME": "notes"}}
+	info = a.mediaInfoFor(plain, "")
+	if info == nil || info.Name != "notes" || info.Size != 0 {
+		t.Fatalf("plain file info = %+v", info)
+	}
+	if ref := a.media.ref("201"); !ref.plain || ref.sid != "m" || ref.oid != "201" ||
+		ref.mime != "application/octet-stream" {
+		t.Errorf("plain file ref = %+v", ref)
+	}
+}
+
 func TestMediaCacheEviction(t *testing.T) {
 	s := newMediaStore()
 	big := make([]byte, maxMediaCacheBytes/4)

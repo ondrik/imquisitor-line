@@ -27,8 +27,10 @@ you add to IMquisitor as a *Custom* service.
 - Pictures, videos and stickers are shown inline (pictures and videos have a
   Save button that puts them in ~/Downloads via IMquisitor; downloaded from LINE and decrypted by
   the helper on demand, cached in memory up to 200 MB; click a picture to
-  enlarge it). Other non-text messages are shown as placeholders such as
-  `[Voice message]` or `[File: name.pdf]`. Messages that can't be decrypted show
+  enlarge it). Files show as a card with a type badge, name, size and until
+  when LINE keeps them; clicking it downloads and decrypts the file and saves it
+  to ~/Downloads (with "Downloading…" and any error shown on the card). Other
+  non-text messages are shown as placeholders such as `[Voice message]`. Messages that can't be decrypted show
   `[Could not decrypt]`.
 - Sending pictures and files: drag them onto the open chat, paste a picture
   (or copied files) into the message box, or click the paperclip. Each file is
@@ -40,8 +42,7 @@ you add to IMquisitor as a *Custom* service.
   encrypted when the chat uses Letter Sealing and LINE asks for encrypted media
   uploads, and uploaded plain otherwise (as beeper/line does). If LINE refuses
   a file type from the Chrome-extension client, the file is sent again inside a
-  `.zip`. Sent pictures show up right away; sent files appear as
-  `[File: name]`.
+  `.zip`. Sent pictures and files show up right away.
 - The page title is `(N) LINE` with N unread messages (IMquisitor shows it as
   a badge), and new messages trigger `new Notification(...)`, which IMquisitor
   turns into macOS notifications. No notification is shown for the chat you

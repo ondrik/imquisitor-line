@@ -110,10 +110,10 @@ func isDisplayable(msg *line.Message) bool {
 }
 
 // needsDecryption reports whether the text of a message is worth decrypting.
-// Pictures and videos carry their media key in the encrypted payload.
+// Pictures, videos and files carry their media key in the encrypted payload.
 func needsDecryption(msg *line.Message) bool {
 	switch msg.ContentType {
-	case contentText, contentLocation, contentImage, contentVideo:
+	case contentText, contentLocation, contentImage, contentVideo, contentFile:
 	default:
 		return false
 	}

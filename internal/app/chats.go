@@ -298,7 +298,7 @@ func messageTime(msg *line.Message) int64 {
 func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.Message, chatID, self string) Message {
 	body, failed := msg.Text, false
 	switch msg.ContentType {
-	case contentText, contentLocation, contentImage, contentVideo:
+	case contentText, contentLocation, contentImage, contentVideo, contentFile:
 		body, failed = a.decryptBody(ctx, mgr, msg, chatID)
 	}
 	text, placeholder := messageText(msg, body, failed)
@@ -311,7 +311,8 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 		Text:        text,
 		Placeholder: placeholder,
 	}
-	if msg.ContentType == contentImage || msg.ContentType == contentVideo || msg.ContentType == contentSticker {
+	switch msg.ContentType {
+	case contentImage, contentVideo, contentSticker, contentFile:
 		// Media keys may be in the decrypted body or in the metadata.
 		m.Media = a.mediaInfoFor(msg, body)
 	}

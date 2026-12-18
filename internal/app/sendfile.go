@@ -420,6 +420,14 @@ func (a *App) SendFile(ctx context.Context, chatID, name string, data []byte) (*
 		}
 	} else {
 		m.Text = "[File: " + att.name + "]"
+		view := *msg
+		view.ID = m.ID
+		if info := a.mediaInfoFor(&view, string(payload)); info != nil {
+			info.Size = int64(len(att.data))
+			m.Media = info
+			// Saving your own file right away needs no download.
+			a.media.store(m.ID, cachedMedia{data: att.data, mime: fileMime(info.Name)})
+		}
 	}
 	a.recordSent(m)
 	return &m, nil

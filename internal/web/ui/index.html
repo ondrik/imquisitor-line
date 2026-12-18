@@ -106,6 +106,26 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .mediawrap:hover .save, .save:focus { opacity: 1; }
 #lightbox .save { opacity: 1; top: 16px; right: 16px; font-size: 13px; }
 .bubble.media .ph { line-height: normal; padding: 4px 8px; font-style: italic; opacity: .75; }
+.bubble.file { padding: 8px 10px; white-space: normal; }
+.file-card { display: flex; align-items: center; gap: 10px; min-width: 220px; max-width: 340px; color: inherit; text-decoration: none; }
+.file-icon { flex: none; width: 34px; height: 42px; border-radius: 5px; background: var(--bg3); color: var(--fg);
+  display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; box-sizing: border-box;
+  font-size: 9px; font-weight: 700; letter-spacing: .02em; position: relative; }
+.file-icon::before { content: ""; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 9px 9px 0;
+  border-color: transparent var(--bg) transparent transparent; opacity: .6; }
+.file-icon.pdf { background: #e5484d; color: #fff; }
+.file-icon.doc { background: #3b82f6; color: #fff; }
+.file-icon.sheet { background: #16a34a; color: #fff; }
+.file-icon.slides { background: #ea8c00; color: #fff; }
+.file-icon.archive { background: #8b5cf6; color: #fff; }
+.file-icon.media { background: #0ea5a4; color: #fff; }
+.file-text { min-width: 0; flex: 1; }
+.file-name { font-weight: 600; overflow-wrap: anywhere; line-height: 1.25; }
+.file-meta { font-size: 11px; opacity: .7; margin-top: 2px; }
+.file-save { flex: none; font-size: 12px; padding: 4px 10px; border-radius: 10px; background: rgba(127,127,127,.18); }
+.file-card:hover .file-save { background: rgba(127,127,127,.32); }
+.file-card.expired { cursor: default; }
+.file-card.expired .file-save { display: none; }
 #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center;
   cursor: zoom-out; z-index: 10; }
 #lightbox img { max-width: 95vw; max-height: 95vh; }
@@ -383,7 +403,10 @@ function renderMessages(scroll) {
     lastSender = m.from;
     const row = el("div", "row");
     let bubble;
-    if (m.media) {
+    if (m.media && m.media.kind === "file") {
+      bubble = el("div", "bubble file");
+      bubble.append(fileCard(m));
+    } else if (m.media) {
       bubble = el("div", "bubble media" + (m.media.kind === "sticker" ? " sticker" : ""));
       bubble.append(mediaEl(m));
     } else {
@@ -467,6 +490,82 @@ function mediaEl(m) {
   mediaEls.set(key, wrap);
   if (mediaEls.size > 500) mediaEls.delete(mediaEls.keys().next().value);
   return wrap;
+}
+
+const fileKinds = [
+  ["pdf", /^pdf$/], ["doc", /^(docx?|odt|rtf|txt|md|pages|tex)$/], ["sheet", /^(xlsx?|ods|csv|tsv|numbers)$/],
+  ["slides", /^(pptx?|odp|key)$/], ["archive", /^(zip|rar|7z|tar|gz|tgz|bz2|xz)$/],
+  ["media", /^(mp3|m4a|wav|aac|flac|ogg|mp4|mov|m4v|avi|mkv|webm|jpe?g|png|gif|heic|webp)$/],
+];
+
+function fmtSize(n) {
+  if (!n) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)) + " " + units[i];
+}
+
+// A received or sent file: type badge, name, size, until when LINE keeps it, Save.
+function fileCard(m) {
+  const name = m.media.name || "file";
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  const kind = (fileKinds.find(([, re]) => re.test(ext)) || [""])[0];
+  const expired = m.media.expires && m.media.expires < Date.now();
+  const card = el(expired ? "div" : "a", "file-card" + (expired ? " expired" : ""));
+  if (!expired) {
+    const src = "/api/media/" + encodeURIComponent(m.id);
+    card.href = src + "?save=" + encodeURIComponent(name);
+    card.download = name;
+    card.title = "Save " + name + " to Downloads";
+  }
+  card.append(el("div", "file-icon " + kind, (ext || "file").slice(0, 4).toUpperCase()));
+  const text = el("div", "file-text");
+  text.append(el("div", "file-name", name));
+  const meta = [fmtSize(m.media.size)];
+  if (expired) meta.push("expired on LINE's servers");
+  else if (m.media.expires) meta.push("available until " + new Date(m.media.expires).toLocaleDateString([], {year: "numeric", month: "short", day: "numeric"}));
+  text.append(el("div", "file-meta", meta.filter(Boolean).join(" · ") || "File"));
+  card.append(text);
+  if (expired) return card;
+  const save = el("span", "file-save", "Save");
+  card.append(save);
+  const metaEl = text.lastChild, metaText = metaEl.textContent;
+  let busy = false;
+  // The helper must download and decrypt the file from LINE first: show that,
+  // and show its error instead of saving an error page as the file.
+  card.onclick = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    save.textContent = "Downloading…";
+    metaEl.textContent = metaText;
+    try {
+      const src = "/api/media/" + encodeURIComponent(m.id);
+      const r = await fetch(src);
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        throw new Error(data.error || "HTTP " + r.status);
+      }
+      await r.blob();
+      // Now cached by the helper: let IMquisitor save it to ~/Downloads.
+      const a = document.createElement("a");
+      a.href = card.href;
+      a.download = name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      save.textContent = "Saved";
+      setTimeout(() => { save.textContent = "Save"; }, 3000);
+    } catch (err) {
+      save.textContent = "Retry";
+      metaEl.textContent = "Could not download: " + err.message;
+    } finally {
+      busy = false;
+    }
+  };
+  return card;
 }
 
 // IMquisitor saves download links to ~/Downloads.

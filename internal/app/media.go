@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,15 +34,19 @@ var ErrUnknownMedia = errors.New("unknown media")
 
 // MediaInfo describes a picture or video the UI can load from /api/media/{id}.
 type MediaInfo struct {
-	Kind     string `json:"kind"` // "image", "video" or "sticker"
+	Kind     string `json:"kind"` // "image", "video", "sticker" or "file"
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 	Duration int    `json:"duration,omitempty"` // milliseconds
 	// Preview is true when /api/media/{id}/preview serves a still image
 	// (videos only).
 	Preview bool `json:"preview,omitempty"`
-	// Name is the file name suggested when saving (pictures and videos).
+	// Name is the file name suggested when saving (pictures, videos, files).
 	Name string `json:"name,omitempty"`
+	// Size in bytes as announced by the sender (files only; 0 = unknown).
+	Size int64 `json:"size,omitempty"`
+	// Expires is when LINE deletes the file from its servers (Unix ms, 0 = unknown).
+	Expires int64 `json:"expires,omitempty"`
 }
 
 // mediaRef holds what is needed to download and decrypt one media message.
@@ -171,6 +177,24 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		if info.Name == "" || strings.ContainsAny(info.Name, `/\`) {
 			info.Name = "LINE-" + msg.ID + mimeExtension(ref.mime)
 		}
+	case contentFile:
+		// Mirrors the connector's handlers/file.go: E2EE files have an OID
+		// (SID "emf"); plain ones live at r/talk/m/{messageID}.
+		ref = &mediaRef{kind: "file", msgID: msg.ID, sid: "emf", oid: md["OID"]}
+		if ref.oid == "" {
+			ref.oid, ref.plain, ref.sid = msg.ID, true, "m"
+		}
+		info.Kind = "file"
+		info.Name = sanitizeDownloadName(videoFileName(md, body))
+		if info.Name == "" {
+			info.Name = "LINE-" + msg.ID + ".bin"
+		}
+		ref.mime = fileMime(info.Name)
+		info.Size, _ = strconv.ParseInt(md["FILE_SIZE"], 10, 64)
+		if info.Size < 0 {
+			info.Size = 0
+		}
+		info.Expires = fileExpiry(md)
 	case contentSticker:
 		urls := stickerURLs(md)
 		if urls == nil {
@@ -264,8 +288,8 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 		}
 		data = plain
 	}
-	if sniffed := http.DetectContentType(data); strings.HasPrefix(sniffed, "image/") ||
-		(strings.HasPrefix(sniffed, "video/") && !preview) {
+	if sniffed := http.DetectContentType(data); ref.kind != "file" && (strings.HasPrefix(sniffed, "image/") ||
+		(strings.HasPrefix(sniffed, "video/") && !preview)) {
 		mime = sniffed
 	}
 	a.media.store(key, cachedMedia{data: data, mime: mime})
@@ -377,6 +401,38 @@ func videoFileName(md map[string]string, body string) string {
 		return p.FileName
 	}
 	return ""
+}
+
+// fileMime guesses a file's type from its name, for serving it.
+func fileMime(name string) string {
+	if t := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}
+
+// sanitizeDownloadName keeps only the last path element of a sender-chosen name.
+func sanitizeDownloadName(name string) string {
+	name = strings.TrimSpace(name)
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	if name == "." || name == ".." {
+		return ""
+	}
+	return name
+}
+
+// fileExpiry reads when LINE deletes a file (FILE_EXPIRE_TIMESTAMP, ms or s).
+func fileExpiry(md map[string]string) int64 {
+	v, err := strconv.ParseInt(md["FILE_EXPIRE_TIMESTAMP"], 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	if v < 1e12 { // seconds
+		v *= 1000
+	}
+	return v
 }
 
 func mimeExtension(mime string) string {
