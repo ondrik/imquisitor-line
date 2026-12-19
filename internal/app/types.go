@@ -43,6 +43,8 @@ type Chat struct {
 	// PreviewSticker is the ID of the last message when it is a sticker; the
 	// chat list shows it from /api/media/{id} instead of the "[Sticker]" text.
 	PreviewSticker string `json:"preview_sticker,omitempty"`
+	// Mentioned is set while an unread message mentions the user.
+	Mentioned bool `json:"mentioned,omitempty"`
 }
 
 // Message is a chat message as shown by the web UI.
@@ -61,6 +63,10 @@ type Message struct {
 	Placeholder bool `json:"placeholder,omitempty"`
 	// Media is set for pictures and videos, served by /api/media/{id}.
 	Media *MediaInfo `json:"media,omitempty"`
+	// Mentions are the "@Name" ranges of a text message.
+	Mentions []Mention `json:"mentions,omitempty"`
+	// MentionsMe is set when someone else's message mentions the user (or everyone).
+	MentionsMe bool `json:"mentions_me,omitempty"`
 	// ReplyTo is the ID of the message this one replies to (the UI quotes it).
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Call is set for call events; Text then describes the call.

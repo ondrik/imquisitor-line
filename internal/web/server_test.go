@@ -43,7 +43,7 @@ func (f *fakeBackend) Messages(context.Context, string) ([]app.Message, error) {
 func (f *fakeBackend) OlderMessages(context.Context, string) ([]app.Message, bool, error) {
 	return []app.Message{{ID: "m0", Text: "older"}}, false, nil
 }
-func (f *fakeBackend) Send(_ context.Context, chat, text, replyTo string) (*app.Message, error) {
+func (f *fakeBackend) Send(_ context.Context, chat, text, replyTo string, _ []app.Mention) (*app.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if replyTo != "" {
@@ -59,6 +59,9 @@ func (f *fakeBackend) SendFile(_ context.Context, chat, name string, data []byte
 	return &app.Message{ID: "m3", Text: "[Image]", Placeholder: true, Media: &app.MediaInfo{Kind: "image"}}, nil
 }
 func (f *fakeBackend) MarkRead(context.Context, string) error { return nil }
+func (f *fakeBackend) Members(context.Context, string) ([]app.Member, error) {
+	return []app.Member{{MID: "u2", Name: "Aiko"}}, nil
+}
 func (f *fakeBackend) UserAvatar(context.Context, string) ([]byte, string, error) {
 	return nil, "", io.EOF
 }

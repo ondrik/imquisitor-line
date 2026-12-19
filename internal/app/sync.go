@@ -385,6 +385,13 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 		a.unread.Clear(chatID)
 	} else if isNew {
 		a.unread.Add(chatID, 1)
+		if m.MentionsMe {
+			a.mu.Lock()
+			if chat := a.chats[chatID]; chat != nil {
+				chat.Mentioned = true
+			}
+			a.mu.Unlock()
+		}
 	}
 	a.hub.Publish(Event{Type: EventMessage, Chat: chatID, ChatName: chatName, Group: group, Message: &m, Notify: isNew && !fromMe})
 	a.publishUnread()

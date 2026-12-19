@@ -158,6 +158,16 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 #reply-bar .rb-name { font-weight: 600; }
 #reply-bar .rb-text { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #reply-cancel { background: transparent; color: var(--fg2); border: 0; padding: 2px 6px; cursor: pointer; }
+.mention { color: var(--accent); font-weight: 600; }
+.m.me .mention { color: inherit; text-decoration: underline; }
+.mention.me { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 4px; padding: 0 2px; }
+.bubble.mentioned { box-shadow: inset 3px 0 0 var(--accent); }
+.badge.at { margin-right: 4px; }
+#mention-list { margin: 0 12px 4px; max-height: 260px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.15); padding: 4px; }
+.mention-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+.mention-item.active, .mention-item:hover { background: var(--bg3); }
+.mention-item .hint { color: var(--fg2); font-size: 12px; }
 #composer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-end; }
 #text { flex: 1; resize: none; max-height: 160px; min-height: 38px; }
 #send-error { color: var(--danger); font-size: 12px; padding: 0 14px 6px; }
@@ -230,6 +240,7 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
         <div class="rb-body"><div class="rb-name"></div><div class="rb-text"></div></div>
         <button type="button" id="reply-cancel" title="Cancel the reply (Esc)" aria-label="Cancel the reply">✕</button>
       </div>
+      <div id="mention-list" class="hidden" role="listbox"></div>
       <form id="composer" class="hidden">
         <button type="button" id="attach" title="Send files or pictures" aria-label="Send files or pictures"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
         <input type="file" id="file-input" multiple class="hidden">
@@ -277,6 +288,22 @@ function linkified(text) {
     re.lastIndex = last;
   }
   frag.append(text.slice(last));
+  return frag;
+}
+
+// Message text with "@Name" mentions highlighted (offsets are UTF-16, like JS strings).
+function richText(m) {
+  const text = m.text || "";
+  if (!m.mentions || !m.mentions.length) return linkified(text);
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  for (const mn of m.mentions) {
+    if (mn.start < last || mn.end > text.length) continue;
+    frag.append(linkified(text.slice(last, mn.start)));
+    frag.append(el("span", "mention" + (mn.me && !m.from_me ? " me" : ""), text.slice(mn.start, mn.end)));
+    last = mn.end;
+  }
+  frag.append(linkified(text.slice(last)));
   return frag;
 }
 
@@ -426,6 +453,7 @@ function renderChats() {
     const body = el("div", "body"), top = el("div", "top"), bottom = el("div", "bottom");
     top.append(el("span", "title", c.name), el("span", "time", fmtTime(c.last_time, true)));
     bottom.append(previewEl(c));
+    if (c.mentioned) bottom.append(el("span", "badge at", "@"));
     if (c.unread > 0) bottom.append(el("span", "badge", c.unread > 99 ? "99+" : String(c.unread)));
     body.append(top, bottom);
     row.append(body);
@@ -448,6 +476,8 @@ async function selectChat(id) {
   $("composer").classList.remove("hidden");
   $("send-error").classList.add("hidden");
   clearReply();
+  pendingMentions = [];
+  closeMentionPick();
   renderUploads();
   $("conv-name").textContent = chat.name;
   avatarEl(chat, $("conv-avatar"));
@@ -514,7 +544,8 @@ function renderMessages(scroll) {
       bubble.append(mediaEl(m));
     } else {
       bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
-      if (m.placeholder) bubble.textContent = m.text; else bubble.append(linkified(m.text));
+      if (m.placeholder) bubble.textContent = m.text; else bubble.append(richText(m));
+      if (m.mentions_me) bubble.classList.add("mentioned");
     }
     const side = el("div", "side");
     side.append(el("span", "t", fmtTime(m.time)));
@@ -750,7 +781,8 @@ function markRead() {
 function notify(evt) {
   if (!("Notification" in window)) return;
   const m = evt.message;
-  const title = evt.group && evt.chat_name ? m.sender_name + " · " + evt.chat_name : m.sender_name;
+  let title = evt.group && evt.chat_name ? m.sender_name + " · " + evt.chat_name : m.sender_name;
+  if (m.mentions_me) title = m.sender_name + " mentioned you" + (evt.chat_name ? " · " + evt.chat_name : "");
   try {
     const n = new Notification(title, {body: m.text});
     n.onclick = () => { window.focus(); selectChat(evt.chat); };
@@ -843,6 +875,101 @@ function quoteEl(id) {
   return q;
 }
 
+// Mentions: typing "@" in a group offers its members; picked names are sent
+// as LINE mentions, so those people get notified.
+const membersCache = new Map();   // chat id -> Promise<[{mid, name, has_avatar}]>
+let pendingMentions = [];         // [{name, mid} | {name: "All", all: true}] picked for the message being written
+let mentionPick = null;           // {start, query, items, index} while the list is open
+
+function chatMembers(id) {
+  if (!membersCache.has(id)) {
+    const p = api("/api/chats/" + encodeURIComponent(id) + "/members").catch((e) => { membersCache.delete(id); throw e; });
+    membersCache.set(id, p);
+  }
+  return membersCache.get(id);
+}
+
+async function updateMentionPick() {
+  const input = $("text");
+  if (!openChat || !openChat.group || input.selectionStart !== input.selectionEnd) return closeMentionPick();
+  const before = input.value.slice(0, input.selectionStart);
+  const match = /(^|\s)@([^\s@]{0,30})$/.exec(before);
+  if (!match) return closeMentionPick();
+  const query = match[2], start = before.length - query.length - 1, chat = openChat.id;
+  let members;
+  try { members = await chatMembers(chat); } catch (e) { return closeMentionPick(); }
+  if (!openChat || openChat.id !== chat || input.value.slice(0, input.selectionStart) !== before) return;
+  const q = query.toLowerCase();
+  const items = members.filter((mb) => mb.name.toLowerCase().includes(q))
+    .sort((a, b) => (b.name.toLowerCase().startsWith(q) ? 1 : 0) - (a.name.toLowerCase().startsWith(q) ? 1 : 0))
+    .slice(0, 8);
+  if ("all".startsWith(q)) items.push({name: "All", all: true});
+  if (!items.length) return closeMentionPick();
+  mentionPick = {start, query, items, index: 0};
+  renderMentionPick();
+}
+
+function renderMentionPick() {
+  const list = $("mention-list");
+  list.replaceChildren();
+  mentionPick.items.forEach((item, i) => {
+    const row = el("div", "mention-item" + (i === mentionPick.index ? " active" : ""));
+    row.setAttribute("role", "option");
+    if (item.all) {
+      const a = el("div", "avatar msg-av", "@");
+      row.append(a, el("span", "", "All"), el("span", "hint", "everyone in this chat"));
+    } else {
+      row.append(avatarEl({id: item.mid, name: item.name, has_avatar: false}), el("span", "", item.name));
+      const a = row.firstChild;
+      a.classList.add("msg-av");
+      if (item.has_avatar) {
+        const img = new Image(); img.alt = "";
+        img.onload = () => a.replaceChildren(img);
+        img.src = "/api/user-avatar/" + encodeURIComponent(item.mid);
+      }
+    }
+    row.onmousedown = (e) => { e.preventDefault(); pickMention(i); };
+    list.append(row);
+  });
+  list.classList.remove("hidden");
+}
+
+function closeMentionPick() {
+  mentionPick = null;
+  $("mention-list").classList.add("hidden");
+}
+
+function pickMention(i) {
+  const input = $("text"), item = mentionPick.items[i];
+  const end = mentionPick.start + 1 + mentionPick.query.length;
+  const insert = "@" + item.name + " ";
+  input.value = input.value.slice(0, mentionPick.start) + insert + input.value.slice(end);
+  const caret = mentionPick.start + insert.length;
+  input.setSelectionRange(caret, caret);
+  if (!pendingMentions.some((p) => p.name === item.name && p.mid === item.mid)) {
+    pendingMentions.push(item.all ? {name: "All", all: true} : {name: item.name, mid: item.mid});
+  }
+  closeMentionPick();
+  autosize();
+  input.focus();
+}
+
+// Finds the picked "@Name"s still in the text (UTF-16 offsets, like LINE's).
+function mentionsIn(text) {
+  const out = [];
+  const taken = (s, e) => out.some((m) => s < m.end && e > m.start);
+  // Longer names first, so "@Ann Lee" wins over "@Ann".
+  for (const p of [...pendingMentions].sort((a, b) => b.name.length - a.name.length)) {
+    const needle = "@" + p.name;
+    for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) {
+      const end = i + needle.length;
+      if ((i > 0 && !/\s/.test(text[i - 1])) || taken(i, end)) continue;
+      out.push(p.all ? {start: i, end, all: true} : {start: i, end, mid: p.mid});
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 async function send(e) {
   e.preventDefault();
   const input = $("text"), text = input.value;
@@ -853,8 +980,11 @@ async function send(e) {
   try {
     const body = {text};
     if (replyTarget && replyTarget.chat === id) body.reply_to = replyTarget.id;
+    const mentions = mentionsIn(text);
+    if (mentions.length) body.mentions = mentions;
     const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", body);
     input.value = ""; autosize();
+    pendingMentions = [];
     if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
       messages.push(m); renderMessages(true);
@@ -995,7 +1125,9 @@ $("logout").onclick = () => {
 };
 $("search").oninput = renderChats;
 $("composer").onsubmit = send;
-$("text").oninput = autosize;
+$("text").oninput = () => { autosize(); updateMentionPick(); };
+$("text").addEventListener("click", () => updateMentionPick());
+$("text").addEventListener("blur", () => setTimeout(closeMentionPick, 150));
 $("attach").onclick = () => $("file-input").click();
 $("file-input").onchange = () => {
   sendFiles(Array.from($("file-input").files));
@@ -1038,6 +1170,17 @@ window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault()
 window.addEventListener("drop", (e) => { if (hasFiles(e)) e.preventDefault(); });
 $("reply-cancel").onclick = () => { clearReply(); $("text").focus(); };
 $("text").onkeydown = (e) => {
+  if (mentionPick && !e.isComposing) {
+    const n = mentionPick.items.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      mentionPick.index = (mentionPick.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+      renderMentionPick();
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickMention(mentionPick.index); return; }
+    if (e.key === "Escape") { e.preventDefault(); closeMentionPick(); return; }
+  }
   if (e.key === "Escape" && replyTarget) { e.preventDefault(); clearReply(); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 };

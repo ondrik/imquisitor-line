@@ -166,7 +166,10 @@ func (a *App) recordSent(m Message) {
 // replyTo, if not empty, is the ID of the message this one replies to. If
 // LINE can't find it, the message is sent again without the reply, like the
 // connector does.
-func (a *App) Send(ctx context.Context, chatID, text, replyTo string) (*Message, error) {
+//
+// mentions are "@Name" ranges in text (UTF-16 offsets), sent as LINE's
+// MENTION metadata so the mentioned people get notified.
+func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions []Mention) (*Message, error) {
 	if replyTo != "" && !validMessageID(replyTo) {
 		return nil, errors.New("invalid reply target")
 	}
@@ -177,12 +180,19 @@ func (a *App) Send(ctx context.Context, chatID, text, replyTo string) (*Message,
 	if len([]rune(text)) > maxTextLength {
 		return nil, fmt.Errorf("message is longer than %d characters", maxTextLength)
 	}
+	mentionMeta, err := mentionMetadata(text, mentions)
+	if err != nil {
+		return nil, err
+	}
 	o, err := a.prepareOutgoing(ctx, chatID)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
 	msg := o.newMessage(contentText, now)
+	if mentionMeta != "" {
+		msg.ContentMetadata["MENTION"] = mentionMeta
+	}
 	var payload []byte
 	if o.plain {
 		msg.Text = text
@@ -214,6 +224,9 @@ func (a *App) Send(ctx context.Context, chatID, text, replyTo string) (*Message,
 	m := sentMessage(o, msg, sent, now)
 	m.Text = text
 	m.ReplyTo = replyTo
+	if mentionMeta != "" {
+		m.Mentions = parseMentions(msg.ContentMetadata, utf16Len(text))
+	}
 	a.recordSent(m)
 	return &m, nil
 }

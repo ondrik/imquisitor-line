@@ -38,7 +38,8 @@ type Backend interface {
 	Chats() []app.Chat
 	Messages(ctx context.Context, chatID string) ([]app.Message, error)
 	OlderMessages(ctx context.Context, chatID string) ([]app.Message, bool, error)
-	Send(ctx context.Context, chatID, text, replyTo string) (*app.Message, error)
+	Send(ctx context.Context, chatID, text, replyTo string, mentions []app.Mention) (*app.Message, error)
+	Members(ctx context.Context, chatID string) ([]app.Member, error)
 	SendFile(ctx context.Context, chatID, name string, data []byte) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
@@ -82,6 +83,7 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/chats", s.handleChats)
 	s.mux.HandleFunc("GET /api/chats/{id}/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/chats/{id}/members", s.handleMembers)
 	s.mux.HandleFunc("GET /api/chats/{id}/older", s.handleOlder)
 	s.mux.HandleFunc("POST /api/chats/{id}/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/chats/{id}/files", s.handleSendFile)
@@ -280,13 +282,14 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text    string `json:"text"`
-		ReplyTo string `json:"reply_to"`
+		Text     string        `json:"text"`
+		ReplyTo  string        `json:"reply_to"`
+		Mentions []app.Mention `json:"mentions"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	msg, err := s.backend.Send(r.Context(), id, body.Text, body.ReplyTo)
+	msg, err := s.backend.Send(r.Context(), id, body.Text, body.ReplyTo, body.Mentions)
 	if err != nil {
 		s.apiError(w, err)
 		return
@@ -391,6 +394,19 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	_, _ = w.Write(data)
+}
+
+func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	members, err := s.backend.Members(r.Context(), id)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, members)
 }
 
 func (s *Server) handleUserAvatar(w http.ResponseWriter, r *http.Request) {

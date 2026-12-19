@@ -52,6 +52,7 @@ type App struct {
 	qrPNG      []byte
 	chats      map[string]*chatEntry
 	contacts   map[string]contact
+	members    map[string]cachedMembers
 	e2ee       *e2ee.Manager
 
 	// refreshMu serializes access token refreshes.
@@ -115,6 +116,7 @@ func New(st *store.Store, log zerolog.Logger) (*App, error) {
 		loginState:  LoginState{Step: StepIdle},
 		chats:       make(map[string]*chatEntry),
 		contacts:    make(map[string]contact),
+		members:     make(map[string]cachedMembers),
 		peerKeys:    make(map[string]peerKey),
 		sentReqSeqs: make(map[int]time.Time),
 		avatarCache: make(map[string]avatar),
@@ -161,6 +163,10 @@ func (a *App) Chats() []Chat {
 	for _, c := range a.chats {
 		chat := c.Chat
 		chat.Unread = a.unread.Get(c.ID)
+		if chat.Unread == 0 {
+			// The mention was read (here or on another device).
+			c.Mentioned, chat.Mentioned = false, false
+		}
 		chat.HasAvatar = c.picture != ""
 		out = append(out, chat)
 	}

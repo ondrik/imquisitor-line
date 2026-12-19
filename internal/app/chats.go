@@ -328,6 +328,13 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 		m.Media = a.mediaInfoFor(msg, body)
 	}
 	m.ReplyTo = replyTarget(msg)
+	if msg.ContentType == contentText && !m.Placeholder {
+		m.Mentions = parseMentions(msg.ContentMetadata, utf16Len(m.Text))
+		m.MentionsMe = !m.FromMe && mentionsUser(m.Mentions, self)
+		for i := range m.Mentions {
+			m.Mentions[i].Me = m.Mentions[i].All || (self != "" && m.Mentions[i].MID == self)
+		}
+	}
 	if msg.ContentMetadata["ORGCONTP"] == "CALL" {
 		m.Call, m.Text = callInfo(msg.ContentMetadata, m.FromMe)
 		m.Placeholder = false
