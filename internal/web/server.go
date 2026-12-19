@@ -38,7 +38,7 @@ type Backend interface {
 	Chats() []app.Chat
 	Messages(ctx context.Context, chatID string) ([]app.Message, error)
 	OlderMessages(ctx context.Context, chatID string) ([]app.Message, bool, error)
-	Send(ctx context.Context, chatID, text string) (*app.Message, error)
+	Send(ctx context.Context, chatID, text, replyTo string) (*app.Message, error)
 	SendFile(ctx context.Context, chatID, name string, data []byte) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
@@ -280,12 +280,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text    string `json:"text"`
+		ReplyTo string `json:"reply_to"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	msg, err := s.backend.Send(r.Context(), id, body.Text)
+	msg, err := s.backend.Send(r.Context(), id, body.Text, body.ReplyTo)
 	if err != nil {
 		s.apiError(w, err)
 		return

@@ -138,6 +138,26 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center;
   cursor: zoom-out; z-index: 10; }
 #lightbox img { max-width: 95vw; max-height: 95vh; }
+.m .side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: none; }
+.m.me .side { align-items: flex-end; }
+.reply-btn { visibility: hidden; background: transparent; color: var(--fg2); border: 0; padding: 0 4px; font-size: 14px;
+  line-height: 1; cursor: pointer; order: -1; }
+.reply-btn:hover { color: var(--fg); }
+.m:hover .reply-btn, .reply-btn:focus-visible { visibility: visible; }
+.quote { font-size: 12px; border-left: 3px solid var(--accent); background: var(--bg3); border-radius: 6px;
+  padding: 4px 8px; margin: 2px 0 3px; max-width: 320px; cursor: pointer; overflow: hidden; }
+.quote .q-name { font-weight: 600; color: var(--fg2); }
+.quote .q-text { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quote.missing { cursor: default; font-style: italic; }
+.m.flash .bubble { animation: flash 1.2s ease-out; }
+@keyframes flash { 0%, 30% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+#reply-bar { display: flex; align-items: center; gap: 8px; margin: 0 12px; padding: 6px 10px; border-left: 3px solid var(--accent);
+  background: var(--bg3); border-radius: 6px; font-size: 12px; }
+#reply-bar.hidden { display: none; }
+#reply-bar .rb-body { flex: 1; min-width: 0; }
+#reply-bar .rb-name { font-weight: 600; }
+#reply-bar .rb-text { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#reply-cancel { background: transparent; color: var(--fg2); border: 0; padding: 2px 6px; cursor: pointer; }
 #composer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-end; }
 #text { flex: 1; resize: none; max-height: 160px; min-height: 38px; }
 #send-error { color: var(--danger); font-size: 12px; padding: 0 14px 6px; }
@@ -206,6 +226,10 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
       <div id="messages"><div class="empty">Select a chat</div></div>
       <div id="send-error" class="hidden"></div>
       <div id="uploads"></div>
+      <div id="reply-bar" class="hidden">
+        <div class="rb-body"><div class="rb-name"></div><div class="rb-text"></div></div>
+        <button type="button" id="reply-cancel" title="Cancel the reply (Esc)" aria-label="Cancel the reply">✕</button>
+      </div>
       <form id="composer" class="hidden">
         <button type="button" id="attach" title="Send files or pictures" aria-label="Send files or pictures"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
         <input type="file" id="file-input" multiple class="hidden">
@@ -423,6 +447,7 @@ async function selectChat(id) {
   $("conv-header").classList.remove("hidden");
   $("composer").classList.remove("hidden");
   $("send-error").classList.add("hidden");
+  clearReply();
   renderUploads();
   $("conv-name").textContent = chat.name;
   avatarEl(chat, $("conv-avatar"));
@@ -466,6 +491,7 @@ function renderMessages(scroll) {
       lastDay = day; lastSender = "";
     }
     const wrap = el("div", "m" + (m.from_me ? " me" : ""));
+    wrap.dataset.id = m.id;
     const firstOfRun = m.from !== lastSender;
     if (openChat.group && !m.from_me && firstOfRun) wrap.append(el("div", "sender", m.sender_name));
     lastSender = m.from;
@@ -490,7 +516,18 @@ function renderMessages(scroll) {
       bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
       if (m.placeholder) bubble.textContent = m.text; else bubble.append(linkified(m.text));
     }
-    row.append(bubble, el("span", "t", fmtTime(m.time)));
+    const side = el("div", "side");
+    side.append(el("span", "t", fmtTime(m.time)));
+    if (/^\d+$/.test(m.id)) {
+      const rb = el("button", "reply-btn", "↩");
+      rb.type = "button";
+      rb.title = "Reply";
+      rb.setAttribute("aria-label", "Reply");
+      rb.onclick = () => setReply(m);
+      side.append(rb);
+    }
+    row.append(bubble, side);
+    if (m.reply_to) wrap.append(quoteEl(m.reply_to));
     wrap.append(row);
     box.append(line);
   }
@@ -757,6 +794,55 @@ function connectEvents() {
   events.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
 }
 
+// Replies: the message being replied to, shown above the composer.
+let replyTarget = null;
+
+// A short description of a message, for quotes and the reply bar.
+function snippet(m) {
+  let text = m.text || "";
+  if (m.media && !m.call) {
+    text = {image: "Photo", video: "Video", sticker: "Sticker"}[m.media.kind] ||
+      (m.media.kind === "file" ? "File: " + (m.media.name || "") : text);
+  }
+  text = text.replace(/\s+/g, " ").trim();
+  return text.length > 100 ? text.slice(0, 100) + "…" : text;
+}
+
+function senderLabel(m) { return m.from_me ? "You" : (m.sender_name || ""); }
+
+function setReply(m) {
+  replyTarget = {chat: openChat.id, id: m.id};
+  const bar = $("reply-bar");
+  bar.querySelector(".rb-name").textContent = "Replying to " + senderLabel(m);
+  bar.querySelector(".rb-text").textContent = snippet(m);
+  bar.classList.remove("hidden");
+  $("text").focus();
+}
+
+function clearReply() {
+  replyTarget = null;
+  $("reply-bar").classList.add("hidden");
+}
+
+function quoteEl(id) {
+  const q = el("div", "quote");
+  const orig = messages.find((x) => x.id === id);
+  if (orig) {
+    q.append(el("div", "q-name", senderLabel(orig)), el("div", "q-text", snippet(orig)));
+    q.title = "Show the original message";
+    q.onclick = () => {
+      const node = $("messages").querySelector('.m[data-id="' + CSS.escape(id) + '"]');
+      if (!node) return;
+      node.scrollIntoView({block: "center", behavior: "smooth"});
+      node.classList.remove("flash"); void node.offsetWidth; node.classList.add("flash");
+    };
+  } else {
+    q.classList.add("missing");
+    q.append(el("div", "q-text", "Reply to an earlier message"));
+  }
+  return q;
+}
+
 async function send(e) {
   e.preventDefault();
   const input = $("text"), text = input.value;
@@ -765,8 +851,11 @@ async function send(e) {
   $("send").disabled = true;
   $("send-error").classList.add("hidden");
   try {
-    const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", {text});
+    const body = {text};
+    if (replyTarget && replyTarget.chat === id) body.reply_to = replyTarget.id;
+    const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", body);
     input.value = ""; autosize();
+    if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
       messages.push(m); renderMessages(true);
     }
@@ -947,7 +1036,9 @@ conv.addEventListener("drop", (e) => {
 });
 window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
 window.addEventListener("drop", (e) => { if (hasFiles(e)) e.preventDefault(); });
+$("reply-cancel").onclick = () => { clearReply(); $("text").focus(); };
 $("text").onkeydown = (e) => {
+  if (e.key === "Escape" && replyTarget) { e.preventDefault(); clearReply(); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 };
 window.addEventListener("focus", () => markRead());

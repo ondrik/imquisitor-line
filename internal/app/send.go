@@ -162,7 +162,14 @@ func (a *App) recordSent(m Message) {
 // Send sends a text message, end-to-end encrypted unless the account, the
 // peer or the group has Letter Sealing off. It mirrors the text path of the
 // connector's HandleMatrixMessage.
-func (a *App) Send(ctx context.Context, chatID, text string) (*Message, error) {
+//
+// replyTo, if not empty, is the ID of the message this one replies to. If
+// LINE can't find it, the message is sent again without the reply, like the
+// connector does.
+func (a *App) Send(ctx context.Context, chatID, text, replyTo string) (*Message, error) {
+	if replyTo != "" && !validMessageID(replyTo) {
+		return nil, errors.New("invalid reply target")
+	}
 	text = strings.TrimRight(text, " \t\r\n")
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New("empty message")
@@ -189,12 +196,24 @@ func (a *App) Send(ctx context.Context, chatID, text string) (*Message, error) {
 		}
 		setChunks(msg, chunks)
 	}
+	if replyTo != "" {
+		msg.RelatedMessageID = replyTo
+		msg.MessageRelationType = messageRelationReply
+		msg.RelatedMessageServiceCode = 1
+	}
 	sent, err := a.deliver(ctx, o, msg, payload)
+	if err != nil && replyTo != "" && line.IsTalkExceptionNotFound(err) {
+		a.log.Warn().Msg("LINE could not find the replied-to message; sending without the reply")
+		msg.RelatedMessageID, msg.MessageRelationType, msg.RelatedMessageServiceCode = "", 0, 0
+		replyTo = ""
+		sent, err = a.deliver(ctx, o, msg, payload)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("send failed: %w", err)
 	}
 	m := sentMessage(o, msg, sent, now)
 	m.Text = text
+	m.ReplyTo = replyTo
 	a.recordSent(m)
 	return &m, nil
 }

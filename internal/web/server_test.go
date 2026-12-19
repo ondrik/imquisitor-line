@@ -43,9 +43,12 @@ func (f *fakeBackend) Messages(context.Context, string) ([]app.Message, error) {
 func (f *fakeBackend) OlderMessages(context.Context, string) ([]app.Message, bool, error) {
 	return []app.Message{{ID: "m0", Text: "older"}}, false, nil
 }
-func (f *fakeBackend) Send(_ context.Context, chat, text string) (*app.Message, error) {
+func (f *fakeBackend) Send(_ context.Context, chat, text, replyTo string) (*app.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if replyTo != "" {
+		text += " (reply to " + replyTo + ")"
+	}
 	f.sent = append(f.sent, chat+":"+text)
 	return &app.Message{ID: "m2", Text: text}, nil
 }

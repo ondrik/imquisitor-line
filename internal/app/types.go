@@ -61,6 +61,8 @@ type Message struct {
 	Placeholder bool `json:"placeholder,omitempty"`
 	// Media is set for pictures and videos, served by /api/media/{id}.
 	Media *MediaInfo `json:"media,omitempty"`
+	// ReplyTo is the ID of the message this one replies to (the UI quotes it).
+	ReplyTo string `json:"reply_to,omitempty"`
 	// Call is set for call events; Text then describes the call.
 	Call *CallInfo `json:"call,omitempty"`
 }

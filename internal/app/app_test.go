@@ -253,3 +253,26 @@ func TestCallInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyTarget(t *testing.T) {
+	cases := []struct {
+		msg  line.Message
+		want string
+	}{
+		{line.Message{RelatedMessageID: "123", MessageRelationType: 3}, "123"},
+		{line.Message{RelatedMessageID: "123"}, "123"},
+		{line.Message{RelatedMessageID: "123", MessageRelationType: 2}, ""},
+		{line.Message{ContentMetadata: map[string]string{"message_relation_server_message_id": "456"}}, "456"},
+		{line.Message{}, ""},
+	}
+	for _, c := range cases {
+		if got := replyTarget(&c.msg); got != c.want {
+			t.Errorf("replyTarget(%+v) = %q, want %q", c.msg, got, c.want)
+		}
+	}
+	for id, want := range map[string]bool{"591234567890123456": true, "local-1": false, "": false, "12a": false} {
+		if validMessageID(id) != want {
+			t.Errorf("validMessageID(%q) != %v", id, want)
+		}
+	}
+}

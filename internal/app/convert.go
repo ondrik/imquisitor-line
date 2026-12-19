@@ -23,20 +23,22 @@ const (
 
 // LINE message content types.
 const (
-	contentText     = 0
-	contentImage    = 1
-	contentVideo    = 2
-	contentAudio    = 3
-	contentHTML     = 4
-	contentCall     = 6
-	contentSticker  = 7
-	contentPresence = 8
-	contentContact  = 13
-	contentFile     = 14
-	contentLocation = 15
-	contentPost     = 16
-	contentSystem   = 18
-	contentFlex     = 22
+	contentText  = 0
+	contentImage = 1
+	contentVideo = 2
+	contentAudio = 3
+	contentHTML  = 4
+	contentCall  = 6
+	// messageRelationReply is LINE's messageRelationType for replies.
+	messageRelationReply = 3
+	contentSticker       = 7
+	contentPresence      = 8
+	contentContact       = 13
+	contentFile          = 14
+	contentLocation      = 15
+	contentPost          = 16
+	contentSystem        = 18
+	contentFlex          = 22
 )
 
 // LINE puts this into Text of some encrypted messages.
@@ -107,6 +109,32 @@ func isDisplayable(msg *line.Message) bool {
 	switch msg.ContentType {
 	case contentSystem, contentCall, contentPresence:
 		return false
+	}
+	return true
+}
+
+// replyTarget returns the ID of the message msg replies to, as the
+// connector's resolveReplyRelatesTo reads it (relation type 3 is a reply).
+func replyTarget(msg *line.Message) string {
+	if msg.MessageRelationType != 0 && msg.MessageRelationType != messageRelationReply {
+		return ""
+	}
+	if msg.RelatedMessageID != "" {
+		return msg.RelatedMessageID
+	}
+	return msg.ContentMetadata["message_relation_server_message_id"]
+}
+
+// validMessageID accepts LINE server message IDs (digits only), so local
+// placeholders like "local-…" are never sent as reply targets.
+func validMessageID(id string) bool {
+	if id == "" || len(id) > 32 {
+		return false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return false
+		}
 	}
 	return true
 }
