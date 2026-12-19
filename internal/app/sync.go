@@ -372,7 +372,7 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 	}
 	if isNew || chat.lastMsgID == "" {
 		chat.LastTime = max(chat.LastTime, m.Time)
-		chat.Preview = previewText(m)
+		chat.setPreview(m)
 		chat.lastMsgID = m.ID
 	}
 	chatName, group := chat.Name, chat.Group
@@ -460,6 +460,14 @@ func appendMessage(msgs []Message, m Message) []Message {
 		msgs = msgs[len(msgs)-maxCachedMessages:]
 	}
 	return msgs
+}
+
+// setPreview shows message m as the chat's last message in the chat list.
+func (c *Chat) setPreview(m Message) {
+	c.Preview, c.PreviewSticker = previewText(m), ""
+	if m.Media != nil && m.Media.Kind == "sticker" {
+		c.PreviewSticker = m.ID
+	}
 }
 
 func previewText(m Message) string {

@@ -113,7 +113,7 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 			e.older, e.noMore = old.older, old.noMore
 		}
 		if e.Preview == "" && a.chats[id] != nil {
-			e.Preview = a.chats[id].Preview
+			e.Preview, e.PreviewSticker = a.chats[id].Preview, a.chats[id].PreviewSticker
 		}
 	}
 	a.chats = entries
@@ -150,7 +150,7 @@ func (a *App) loadPreviews(ctx context.Context, mgr *e2ee.Manager, boxes []line.
 		m := a.convertMessage(ctx, mgr, msg, boxes[i].ID, self)
 		a.mu.Lock()
 		if e := a.chats[boxes[i].ID]; e != nil && e.lastMsgID == msg.ID {
-			e.Preview = previewText(m)
+			e.setPreview(m)
 		}
 		a.mu.Unlock()
 		if i%20 == 19 {
@@ -358,7 +358,8 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 	chat.loaded, chat.messages = true, out
 	chat.older, chat.noMore = oldestCursor(msgs), len(msgs) < recentMessages
 	if n := len(out); n > 0 && out[n-1].Time >= chat.LastTime {
-		chat.LastTime, chat.lastMsgID, chat.Preview = out[n-1].Time, out[n-1].ID, previewText(out[n-1])
+		chat.LastTime, chat.lastMsgID = out[n-1].Time, out[n-1].ID
+		chat.setPreview(out[n-1])
 	}
 	return slices.Clone(out), nil
 }

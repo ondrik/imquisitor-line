@@ -40,6 +40,9 @@ type Chat struct {
 	Unread    int    `json:"unread"`
 	LastTime  int64  `json:"last_time,omitempty"`
 	Preview   string `json:"preview,omitempty"`
+	// PreviewSticker is the ID of the last message when it is a sticker; the
+	// chat list shows it from /api/media/{id} instead of the "[Sticker]" text.
+	PreviewSticker string `json:"preview_sticker,omitempty"`
 }
 
 // Message is a chat message as shown by the web UI.

@@ -150,7 +150,8 @@ func (a *App) recordSent(m Message) {
 		if chat.loaded && !containsMessage(chat.messages, m.ID) {
 			chat.messages = appendMessage(chat.messages, m)
 		}
-		chat.LastTime, chat.lastMsgID, chat.Preview = max(chat.LastTime, m.Time), m.ID, previewText(m)
+		chat.LastTime, chat.lastMsgID = max(chat.LastTime, m.Time), m.ID
+		chat.setPreview(m)
 	}
 	a.mu.Unlock()
 	a.unread.Clear(m.ChatID)

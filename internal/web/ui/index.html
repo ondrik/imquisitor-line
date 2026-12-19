@@ -74,6 +74,7 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .chat .time { font-size: 11px; color: var(--fg2); flex: none; }
 .chat .bottom { display: flex; gap: 6px; align-items: center; }
 .chat .preview { flex: 1; color: var(--fg2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat .preview .preview-sticker { height: 22px; max-width: 44px; vertical-align: middle; object-fit: contain; }
 .badge { background: var(--accent); color: var(--accent-fg); border-radius: 10px; font-size: 11px; font-weight: 600;
   padding: 1px 7px; flex: none; }
 #conv { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -324,6 +325,25 @@ async function refreshChats() {
   renderChats();
 }
 
+// The chat list's last-message line; a sticker is shown as a small picture.
+function previewEl(c) {
+  const span = el("span", "preview");
+  if (!c.preview_sticker) {
+    span.textContent = c.preview || "";
+    return span;
+  }
+  const mine = (c.preview || "").startsWith("You: ");
+  if (mine) span.append("You: ");
+  const img = document.createElement("img");
+  img.className = "preview-sticker";
+  img.alt = "Sticker";
+  img.loading = "lazy";
+  img.src = "/api/media/" + encodeURIComponent(c.preview_sticker);
+  img.onerror = () => { span.textContent = c.preview || "[Sticker]"; };
+  span.append(img);
+  return span;
+}
+
 function renderChats() {
   const q = $("search").value.trim().toLowerCase();
   const list = $("chats");
@@ -334,7 +354,7 @@ function renderChats() {
     row.append(avatarEl(c));
     const body = el("div", "body"), top = el("div", "top"), bottom = el("div", "bottom");
     top.append(el("span", "title", c.name), el("span", "time", fmtTime(c.last_time, true)));
-    bottom.append(el("span", "preview", c.preview || ""));
+    bottom.append(previewEl(c));
     if (c.unread > 0) bottom.append(el("span", "badge", c.unread > 99 ? "99+" : String(c.unread)));
     body.append(top, bottom);
     row.append(body);

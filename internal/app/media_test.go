@@ -132,3 +132,15 @@ func TestOldestCursor(t *testing.T) {
 		t.Error("cursor for no messages")
 	}
 }
+
+func TestSetPreviewSticker(t *testing.T) {
+	var c Chat
+	c.setPreview(Message{ID: "m1", FromMe: true, Text: "[Sticker]", Placeholder: true, Media: &MediaInfo{Kind: "sticker"}})
+	if c.PreviewSticker != "m1" || c.Preview != "You: [Sticker]" {
+		t.Fatalf("sticker preview = %q / %q", c.PreviewSticker, c.Preview)
+	}
+	c.setPreview(Message{ID: "m2", Text: "hello"})
+	if c.PreviewSticker != "" || c.Preview != "hello" {
+		t.Fatalf("text preview = %q / %q", c.PreviewSticker, c.Preview)
+	}
+}
