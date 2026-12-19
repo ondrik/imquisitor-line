@@ -5,13 +5,37 @@ A small local helper that lets you use **LINE** inside
 so this program talks to LINE itself and serves a web UI on `127.0.0.1` that
 you add to IMquisitor as a *Custom* service.
 
-> **Unofficial and private.** This is not affiliated with LINE / LY
-> Corporation. It logs in the way LINE's **Chrome extension** does (using
-> [beeper/line](https://github.com/beeper/line)), so it takes LINE's single
-> extension/PC slot: logging in here logs out a LINE Chrome or PC session,
-> and vice versa. Using unofficial clients may violate LINE's terms of
-> service and could get the account restricted. Keep this repository private
-> and use it only with your own account.
+> **Unofficial — use at your own risk.** This is not affiliated with or
+> endorsed by LINE / LY Corporation. It logs in the way LINE's **Chrome
+> extension** does (using [beeper/line](https://github.com/beeper/line)), so it
+> takes LINE's single extension/PC slot: logging in here logs out a LINE Chrome
+> or PC session, and vice versa. **Using unofficial clients may violate LINE's
+> terms of service and could get your account restricted.** Use it only with
+> your own account.
+
+## Install (macOS)
+
+With [Homebrew](https://brew.sh). The formula builds the helper from source
+on your Mac (it needs Go, which Homebrew installs for the build):
+
+```sh
+brew install ondrik/line/imquisitor-line
+imquisitor-line url     # prints the URL for IMquisitor
+```
+
+Then [add it to IMquisitor](#add-to-imquisitor). IMquisitor runs the helper
+while IMquisitor itself runs; nothing starts at login. After `brew upgrade`,
+the helper notices the new version within about 30 seconds, exits, and
+IMquisitor starts the new one.
+
+To remove it, delete the service in IMquisitor, then:
+
+```sh
+brew uninstall imquisitor-line
+```
+
+Your login and keys stay in the [data directory](#data-and-security); delete
+it too if you don't want them kept.
 
 ## What works
 
@@ -64,50 +88,44 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o imquisitor-line-darwin-arm64 
 CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o imquisitor-line-darwin-amd64 .
 ```
 
-CI (GitHub Actions on `ubuntu-latest`) runs `go vet`, `go test` and uploads an
-artifact `imquisitor-line` with `darwin-arm64`, `darwin-amd64` and
-`linux-amd64` binaries:
+CI (GitHub Actions) runs `go vet`, `go test` and checks that it builds for
+macOS and Linux. No binaries are published: build it yourself or use the
+Homebrew formula.
+
+## Run it without IMquisitor's help
 
 ```sh
-gh run download <run-id> -R ondrik/imquisitor-line -n imquisitor-line -D ~/Downloads/imquisitor-line
-chmod +x ~/Downloads/imquisitor-line/imquisitor-line-darwin-arm64
-```
-
-## Run
-
-```sh
-./imquisitor-line            # serve (prints the URL to use)
+./imquisitor-line            # serve in this terminal (prints the URL to use)
 ./imquisitor-line url        # print the URL again
 ```
 
 Flags: `-addr 127.0.0.1:29320` (loopback only), `-data DIR`, `-debug`.
 
-To start it automatically at login (macOS):
-
-```sh
-mkdir -p ~/bin && mv imquisitor-line-darwin-arm64 ~/bin/imquisitor-line
-~/bin/imquisitor-line install-agent     # writes and loads the LaunchAgent
-~/bin/imquisitor-line uninstall-agent   # removes it
-```
-
-The LaunchAgent is `~/Library/LaunchAgents/io.github.ondrik.imquisitor-line.plist`
-(`RunAtLoad`, `KeepAlive`); it points at the binary's current path, so move the
-binary to its final place first. The log goes to `imquisitor-line.log` in the
-data directory.
+If a copy is already serving on the port, IMquisitor uses it and doesn't start
+another one. To run it at login instead (macOS), `imquisitor-line
+install-agent` installs a LaunchAgent
+(`~/Library/LaunchAgents/io.github.ondrik.imquisitor-line.plist`, `RunAtLoad`,
+`KeepAlive`, log in `imquisitor-line.log` in the data directory), and
+`imquisitor-line uninstall-agent` removes it. For a Homebrew install the agent
+uses the version-independent `$(brew --prefix)/opt/imquisitor-line/bin` path.
 
 ## Add to IMquisitor
 
-1. Run `imquisitor-line url` and copy the URL, e.g.
-   `http://127.0.0.1:29320/?key=…`.
-2. In IMquisitor, add a **Custom** service with that URL.
-3. Log in with the QR code: in the LINE app on your phone, open the QR code
+1. In IMquisitor, add a **Custom** service:
+   - **URL**: the output of `imquisitor-line url`, e.g.
+     `http://127.0.0.1:29320/?key=…`;
+   - **Run with IMquisitor**: `imquisitor-line`.
+
+   IMquisitor needs version 0.2.6 or newer for "Run with IMquisitor". Its log
+   is in `~/Library/Application Support/IMquisitor/helpers/`.
+2. Log in with the QR code: in the LINE app on your phone, open the QR code
    reader (e.g. *Home → Add friends → QR code*), scan the code and enter the
    PIN shown on the page.
 
 The `key` in the URL is a random secret created on first run; the page trades
 it for a cookie. Anyone who has it can read and send your LINE messages, so
-don't share it. To change it, stop the helper, delete the `secret` file in the
-data directory and update the URL in IMquisitor.
+don't share it. To change it, quit IMquisitor, delete the `secret` file in the data
+directory, and update the URL in IMquisitor with the new `imquisitor-line url`.
 
 ## Data and security
 

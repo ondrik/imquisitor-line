@@ -10,9 +10,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,10 +33,10 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `Usage: imquisitor-line [flags] [command]
 
 Commands:
-  serve            run the helper (default)
+  serve            run the helper (default); IMquisitor can run it for you
   url              print the URL to add to IMquisitor
-  install-agent    start the helper at login (macOS LaunchAgent)
-  uninstall-agent  remove the LaunchAgent
+  install-agent    macOS: run it at login instead (LaunchAgent)
+  uninstall-agent  stop the helper and remove the LaunchAgent
 
 Flags:
 `)
@@ -104,9 +107,18 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("Installed and started", path)
+		fmt.Println("Installed", path)
+		if waitForPort(port, 15*time.Second) {
+			fmt.Println("The helper is running and will start by itself at every login.")
+		} else {
+			fmt.Println("The helper did not answer yet; see", filepath.Join(dataDir, "imquisitor-line.log"))
+		}
+		fmt.Println()
 		fmt.Println("Add this URL to IMquisitor as a Custom service:")
 		fmt.Println(url)
+		if copyToClipboard(url) {
+			fmt.Println("(copied to the clipboard)")
+		}
 		return nil
 	case "uninstall-agent":
 		path, err := agent.Uninstall()
@@ -146,10 +158,26 @@ func serve(st *store.Store, secret, url string, port int, log zerolog.Logger) er
 	go func() { errc <- srv.Serve(listener) }()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	// When run by IMquisitor or the LaunchAgent, exit when the binary is
+	// replaced (e.g. by `brew upgrade`): they start the new version. When run by
+	// IMquisitor, also exit if IMquisitor is gone.
+	replaced := make(chan struct{})
+	orphaned := make(chan struct{})
+	byIMquisitor := os.Getenv("IMQUISITOR_HELPER") == "1"
+	if byIMquisitor || agent.UnderLaunchd() {
+		go watchBinary(replaced, 30*time.Second)
+	}
+	if byIMquisitor {
+		go watchParent(orphaned, 5*time.Second)
+	}
 	select {
 	case err = <-errc:
 	case <-sig:
 		log.Info().Msg("Shutting down")
+	case <-replaced:
+		log.Info().Msg("A new version was installed; restarting into it")
+	case <-orphaned:
+		log.Info().Msg("IMquisitor is gone; shutting down")
 	}
 	handler.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -160,4 +188,74 @@ func serve(st *store.Store, secret, url string, port int, log zerolog.Logger) er
 		return nil
 	}
 	return err
+}
+
+// binaryID identifies the installed binary: its resolved path (Homebrew
+// installs each version in its own directory), size and modification time.
+func binaryID() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	// os.Executable may already be resolved; the LaunchAgent's path (argv[0])
+	// is the stable one that `brew upgrade` repoints.
+	if len(os.Args) > 0 && filepath.IsAbs(os.Args[0]) {
+		exe = os.Args[0]
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return ""
+	}
+	fi, err := os.Stat(resolved)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s|%d|%d", resolved, fi.Size(), fi.ModTime().UnixNano())
+}
+
+func watchBinary(replaced chan<- struct{}, every time.Duration) {
+	start := binaryID()
+	if start == "" {
+		return
+	}
+	for range time.Tick(every) {
+		if now := binaryID(); now != "" && now != start {
+			close(replaced)
+			return
+		}
+	}
+}
+
+// watchParent closes orphaned when the parent process (IMquisitor) has exited
+// and this process was handed to launchd.
+func watchParent(orphaned chan<- struct{}, every time.Duration) {
+	parent := os.Getppid()
+	for range time.Tick(every) {
+		if os.Getppid() != parent {
+			close(orphaned)
+			return
+		}
+	}
+}
+
+func waitForPort(port int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
+		if err == nil {
+			c.Close()
+			return true
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return false
+}
+
+func copyToClipboard(text string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	cmd := exec.Command("pbcopy")
+	cmd.Stdin = strings.NewReader(text)
+	return cmd.Run() == nil
 }

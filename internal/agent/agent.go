@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 )
 
 // Label is the launchd label and plist name.
@@ -62,6 +63,34 @@ func Plist(executable string, args []string, logPath string) []byte {
 	return b.Bytes()
 }
 
+// StablePath maps a binary inside a Homebrew Cellar
+// (<prefix>/Cellar/imquisitor-line/<version>/bin/imquisitor-line) to the
+// version-independent <prefix>/opt/imquisitor-line/bin/imquisitor-line, so the
+// LaunchAgent keeps working after `brew upgrade` removes the old version.
+// Other paths are returned unchanged.
+func StablePath(exe string, exists func(string) bool) string {
+	const cellar = "/Cellar/imquisitor-line/"
+	i := strings.LastIndex(exe, cellar)
+	if i < 0 {
+		return exe
+	}
+	opt := exe[:i] + "/opt/imquisitor-line/bin/" + filepath.Base(exe)
+	if exists(opt) {
+		return opt
+	}
+	return exe
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// UnderLaunchd reports whether this process was started by our LaunchAgent.
+func UnderLaunchd() bool {
+	return os.Getenv("XPC_SERVICE_NAME") == Label
+}
+
 // Install writes the plist and loads it with launchctl.
 func Install(args []string, logPath string) (string, error) {
 	if runtime.GOOS != "darwin" {
@@ -74,6 +103,7 @@ func Install(args []string, logPath string) (string, error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return "", err
 	}
+	exe = StablePath(exe, fileExists)
 	path, err := PlistPath()
 	if err != nil {
 		return "", err

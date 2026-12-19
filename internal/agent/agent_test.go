@@ -32,3 +32,17 @@ func TestPlist(t *testing.T) {
 		}
 	}
 }
+
+func TestStablePath(t *testing.T) {
+	exists := func(p string) bool { return p == "/opt/homebrew/opt/imquisitor-line/bin/imquisitor-line" }
+	cases := map[string]string{
+		"/opt/homebrew/Cellar/imquisitor-line/0.1.0/bin/imquisitor-line": "/opt/homebrew/opt/imquisitor-line/bin/imquisitor-line",
+		"/usr/local/Cellar/imquisitor-line/0.1.0/bin/imquisitor-line":    "/usr/local/Cellar/imquisitor-line/0.1.0/bin/imquisitor-line",
+		"/Users/me/bin/imquisitor-line":                                  "/Users/me/bin/imquisitor-line",
+	}
+	for in, want := range cases {
+		if got := StablePath(in, exists); got != want {
+			t.Errorf("StablePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
