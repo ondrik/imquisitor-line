@@ -276,12 +276,23 @@ func (a *App) ensureContacts(ctx context.Context, mids []string) {
 }
 
 func (a *App) contactName(mid string) string {
+	name, _ := a.contactInfo(mid)
+	return name
+}
+
+// contactInfo returns a user's display name and whether they have a picture.
+func (a *App) contactInfo(mid string) (name string, hasPicture bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if c, ok := a.contacts[mid]; ok {
-		return c.name
+		return c.name, validPicturePath(c.picture)
 	}
-	return "Unknown user"
+	return "Unknown user", false
+}
+
+// setSender fills in the sender's name and picture flag of a message from someone else.
+func (a *App) setSender(m *Message) {
+	m.SenderName, m.SenderAvatar = a.contactInfo(m.From)
 }
 
 func messageTime(msg *line.Message) int64 {
@@ -388,6 +399,21 @@ func (a *App) Avatar(ctx context.Context, chatID string) ([]byte, string, error)
 	if !validPicturePath(picture) {
 		return nil, "", errUnknownChat
 	}
+	return a.profilePicture(ctx, picture)
+}
+
+// UserAvatar returns the picture of a known user (e.g. a group member).
+func (a *App) UserAvatar(ctx context.Context, mid string) ([]byte, string, error) {
+	a.mu.Lock()
+	c, ok := a.contacts[mid]
+	a.mu.Unlock()
+	if !ok || !validPicturePath(c.picture) {
+		return nil, "", errUnknownChat
+	}
+	return a.profilePicture(ctx, c.picture)
+}
+
+func (a *App) profilePicture(ctx context.Context, picture string) ([]byte, string, error) {
 	a.avatarMu.Lock()
 	cached, ok := a.avatarCache[picture]
 	a.avatarMu.Unlock()
@@ -461,7 +487,7 @@ func (a *App) convertBatch(ctx context.Context, chatID string, msgs []*line.Mess
 		}
 		m := a.convertMessage(ctx, mgr, msg, chatID, self)
 		if !m.FromMe {
-			m.SenderName = a.contactName(msg.From)
+			a.setSender(&m)
 		}
 		out = append(out, m)
 	}

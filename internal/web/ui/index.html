@@ -86,6 +86,11 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .m { max-width: 72%; display: flex; flex-direction: column; align-self: flex-start; }
 .m.me { align-self: flex-end; align-items: flex-end; }
 .m .sender { font-size: 11px; color: var(--fg2); margin: 6px 0 2px 4px; }
+.mline { display: flex; gap: 8px; align-items: flex-start; align-self: flex-start; max-width: 80%; }
+.mline .m { max-width: none; min-width: 0; }
+.avatar.msg-av { width: 30px; height: 30px; font-size: 13px; }
+.mline.named .msg-av { margin-top: 6px; }
+.msg-av.spacer { visibility: hidden; }
 .m .row { display: flex; align-items: flex-end; gap: 6px; }
 .m.me .row { flex-direction: row-reverse; }
 .bubble { background: var(--theirs); padding: 7px 11px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
@@ -270,6 +275,31 @@ function avatarEl(chat, target) {
   return a;
 }
 
+// Sender pictures are kept across re-renders so they don't flicker.
+const senderAvatars = new Map();
+function senderAvatar(m) {
+  const key = m.from + "/" + (m.sender_avatar ? 1 : 0) + "/" + m.sender_name;
+  const cached = senderAvatars.get(key);
+  if (cached) return cached.cloneNode(true);
+  const a = el("div", "avatar msg-av");
+  a.title = m.sender_name || "";
+  a.textContent = (m.sender_name || "?").trim().charAt(0).toUpperCase();
+  senderAvatars.set(key, a);
+  if (m.sender_avatar) {
+    const img = new Image();
+    img.alt = "";
+    img.onload = () => {
+      a.replaceChildren(img);
+      for (const n of document.querySelectorAll(".msg-av[data-key]")) {
+        if (n.dataset.key === key) n.replaceChildren(img.cloneNode());
+      }
+    };
+    img.src = "/api/user-avatar/" + encodeURIComponent(m.from);
+  }
+  a.dataset.key = key;
+  return a.cloneNode(true);
+}
+
 function setTitle(title) { if (title && document.title !== title) document.title = title; }
 
 async function refreshState() {
@@ -419,8 +449,15 @@ function renderMessages(scroll) {
       lastDay = day; lastSender = "";
     }
     const wrap = el("div", "m" + (m.from_me ? " me" : ""));
-    if (openChat.group && !m.from_me && m.from !== lastSender) wrap.append(el("div", "sender", m.sender_name));
+    const firstOfRun = m.from !== lastSender;
+    if (openChat.group && !m.from_me && firstOfRun) wrap.append(el("div", "sender", m.sender_name));
     lastSender = m.from;
+    // Others' messages get the sender's picture, once per run of messages.
+    let line = wrap;
+    if (!m.from_me) {
+      line = el("div", "mline" + (openChat.group && firstOfRun ? " named" : ""));
+      line.append(firstOfRun ? senderAvatar(m) : el("div", "avatar msg-av spacer"), wrap);
+    }
     const row = el("div", "row");
     let bubble;
     if (m.media && m.media.kind === "file") {
@@ -435,7 +472,7 @@ function renderMessages(scroll) {
     }
     row.append(bubble, el("span", "t", fmtTime(m.time)));
     wrap.append(row);
-    box.append(wrap);
+    box.append(line);
   }
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
 }

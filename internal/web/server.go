@@ -42,6 +42,7 @@ type Backend interface {
 	SendFile(ctx context.Context, chatID, name string, data []byte) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
+	UserAvatar(ctx context.Context, mid string) ([]byte, string, error)
 	Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error)
 	StartQRLogin() error
 	StartEmailLogin(email, password string) error
@@ -86,6 +87,7 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("POST /api/chats/{id}/files", s.handleSendFile)
 	s.mux.HandleFunc("POST /api/chats/{id}/read", s.handleRead)
 	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
+	s.mux.HandleFunc("GET /api/user-avatar/{id}", s.handleUserAvatar)
 	s.mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
 	s.mux.HandleFunc("GET /api/media/{id}/{part}", s.handleMedia)
 	s.mux.HandleFunc("POST /api/login/qr", s.handleLoginQR)
@@ -381,6 +383,22 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, contentType, err := s.backend.Avatar(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleUserAvatar(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" || len(id) > 256 {
+		http.NotFound(w, r)
+		return
+	}
+	data, contentType, err := s.backend.UserAvatar(r.Context(), id)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -56,6 +56,10 @@ func (f *fakeBackend) SendFile(_ context.Context, chat, name string, data []byte
 	return &app.Message{ID: "m3", Text: "[Image]", Placeholder: true, Media: &app.MediaInfo{Kind: "image"}}, nil
 }
 func (f *fakeBackend) MarkRead(context.Context, string) error { return nil }
+func (f *fakeBackend) UserAvatar(context.Context, string) ([]byte, string, error) {
+	return nil, "", io.EOF
+}
+
 func (f *fakeBackend) Avatar(context.Context, string) ([]byte, string, error) {
 	return nil, "", io.EOF
 }

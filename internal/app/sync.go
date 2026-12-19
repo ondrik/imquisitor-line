@@ -356,7 +356,7 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 	m := a.convertMessage(ctx, mgr, msg, chatID, self)
 	if !fromMe {
 		a.ensureContacts(ctx, []string{msg.From})
-		m.SenderName = a.contactName(msg.From)
+		a.setSender(&m)
 	}
 
 	a.mu.Lock()

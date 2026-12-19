@@ -51,9 +51,11 @@ type Message struct {
 	ChatID     string `json:"chat"`
 	From       string `json:"from"`
 	SenderName string `json:"sender_name"`
-	FromMe     bool   `json:"from_me"`
-	Time       int64  `json:"time"`
-	Text       string `json:"text"`
+	// SenderAvatar is true when /api/user-avatar/{from} serves the sender's picture.
+	SenderAvatar bool   `json:"sender_avatar,omitempty"`
+	FromMe       bool   `json:"from_me"`
+	Time         int64  `json:"time"`
+	Text         string `json:"text"`
 	// Placeholder marks text that stands in for content the UI can't show,
 	// like "[Sticker]" or "[Could not decrypt]".
 	Placeholder bool `json:"placeholder,omitempty"`
