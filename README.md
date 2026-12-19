@@ -74,8 +74,15 @@ it too if you don't want them kept.
 - Phone notifications stay on (the Chrome extension turns them off by
   default; this helper turns them back on at every connect, like beeper/line).
 
-Not supported: sending stickers, voice messages and videos as LINE videos (they go as files), reactions, replies, creating chats, and sending the very first message of a
-group that has no encryption key yet (send that one from the LINE app).
+- Replies: hover a message and click ↩; replies show a quote of the original.
+- Mentions: type `@` in a group to pick a member (or All); mentions of you
+  are highlighted, notified as "… mentioned you" and marked with `@` in the
+  chat list.
+- Groups that nobody has sent an encrypted message to yet get a new
+  encryption key automatically (as the LINE apps do).
+
+Not supported: sending stickers, voice messages and videos as LINE videos
+(they go as files), reactions, replying with pictures or files, creating chats.
 
 ## Build
 

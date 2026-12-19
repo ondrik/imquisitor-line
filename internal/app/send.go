@@ -64,9 +64,16 @@ func (a *App) prepareOutgoing(ctx context.Context, chatID string) (*outgoing, er
 			a.markGroupNoE2EE(chatID)
 			o.plain = true
 		case errors.Is(err, line.ErrGroupKeyNotFound):
-			// The connector registers a new group key here; this helper
-			// leaves that to the official apps.
-			return nil, errors.New("this group has no encryption key yet; send the first message from the LINE app")
+			// Nobody has sent an encrypted message here yet: create the
+			// group key, as the connector and the LINE apps do.
+			if err := a.registerAndFetchGroupKey(ctx, o.mgr, chatID); err != nil {
+				if !line.IsMemberSettingsOff(err) && !line.IsNoUsableE2EEGroupKey(err) {
+					return nil, err
+				}
+				// A member can't use Letter Sealing: send plain, like the connector.
+				a.markGroupNoE2EE(chatID)
+				o.plain = true
+			}
 		default:
 			return nil, fmt.Errorf("failed to get group key: %w", err)
 		}
@@ -116,6 +123,18 @@ func (a *App) deliver(ctx context.Context, o *outgoing, msg *line.Message, paylo
 		})
 	}
 	sent, err := send()
+	if err != nil && o.group && !o.plain && line.IsGroupKeyNotRegisteredError(err) {
+		// LINE wants a (new) group key: register one, re-encrypt, retry once.
+		a.log.Info().Msg("Group key not registered; registering one and sending again")
+		if errReg := a.registerAndFetchGroupKey(ctx, o.mgr, o.chatID); errReg == nil {
+			if chunks, errEnc := o.encrypt(msg.ContentType, payload); errEnc == nil {
+				setChunks(msg, chunks)
+				sent, err = send()
+			}
+		} else {
+			err = errors.Join(err, errReg)
+		}
+	}
 	if err != nil && !o.group && !o.plain && line.IsE2EEReceiverKeyRejected(err) {
 		a.forgetPeerKey(o.chatID, o.peerRaw)
 		newRaw, newPub, errPeer := a.ensurePeerKey(ctx, o.mgr, o.chatID)

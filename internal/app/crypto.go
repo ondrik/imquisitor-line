@@ -310,3 +310,65 @@ func (a *App) clearGroupNoE2EE(chatID string) {
 	defer a.keyMu.Unlock()
 	delete(a.noE2EEGroups, chatID)
 }
+
+// registerGroupKey creates a group key for chatID and registers it with LINE,
+// wrapped for every member. It mirrors the connector's
+// registerGroupKeyWithCrypto: LINE returns the members to wrap the key for
+// (including this account); when membership changes meanwhile, it retries once.
+func (a *App) registerGroupKey(ctx context.Context, mgr *e2ee.Manager, chatID string) error {
+	self := a.selfMid()
+	for attempt := 0; ; attempt++ {
+		pubKeys, err := callResult(a, ctx, func(c *line.Client) (map[string]line.E2EEPeerPublicKey, error) {
+			return c.GetLastE2EEPublicKeys(chatID)
+		})
+		if err != nil {
+			return fmt.Errorf("get member keys: %w", err)
+		}
+		if len(pubKeys) == 0 {
+			return fmt.Errorf("%w: LINE returned no members for the group key", line.ErrNoUsableE2EEGroupKey)
+		}
+		if _, ok := pubKeys[self]; !ok {
+			return fmt.Errorf("%w: the group key members don't include this account", line.ErrNoUsableE2EEGroupKey)
+		}
+		members := make([]string, 0, len(pubKeys))
+		keyIDs := make([]int, 0, len(pubKeys))
+		pubs := make([]string, 0, len(pubKeys))
+		for mid, pk := range pubKeys {
+			if !isUserMID(mid) || pk.KeyID <= 0 || pk.KeyData == "" {
+				return fmt.Errorf("%w: incomplete member key", line.ErrNoUsableE2EEGroupKey)
+			}
+			members = append(members, mid)
+			keyIDs = append(keyIDs, pk.KeyID)
+			pubs = append(pubs, pk.KeyData)
+		}
+		wrapped, err := mgr.WrapRegistrationGroupKey(pubs)
+		if err != nil {
+			return fmt.Errorf("wrap group key: %w", err)
+		}
+		if len(wrapped) != len(members) {
+			return errors.New("wrapped group key count does not match members")
+		}
+		err = a.call(ctx, func(c *line.Client) error {
+			return c.RegisterE2EEGroupKey(1, chatID, members, keyIDs, wrapped)
+		})
+		if attempt == 0 && line.IsE2EEGroupMemberMismatch(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("register group key: %w", err)
+		}
+		a.log.Info().Int("members", len(members)).Msg("Registered a new group key")
+		return nil
+	}
+}
+
+// registerAndFetchGroupKey registers a new group key and loads it for sending.
+func (a *App) registerAndFetchGroupKey(ctx context.Context, mgr *e2ee.Manager, chatID string) error {
+	if err := a.registerGroupKey(ctx, mgr, chatID); err != nil {
+		return fmt.Errorf("could not create the group's encryption key: %w", err)
+	}
+	if err := a.fetchGroupKey(ctx, mgr, chatID, 0); err != nil {
+		return fmt.Errorf("could not load the new group key: %w", err)
+	}
+	return nil
+}
