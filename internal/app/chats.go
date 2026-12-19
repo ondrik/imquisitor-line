@@ -327,6 +327,10 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 		// Media keys may be in the decrypted body or in the metadata.
 		m.Media = a.mediaInfoFor(msg, body)
 	}
+	if msg.ContentMetadata["ORGCONTP"] == "CALL" {
+		m.Call, m.Text = callInfo(msg.ContentMetadata, m.FromMe)
+		m.Placeholder = false
+	}
 	if m.FromMe {
 		m.SenderName = "You"
 	}

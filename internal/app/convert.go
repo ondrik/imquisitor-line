@@ -2,6 +2,8 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/beeper/line/pkg/line"
@@ -107,6 +109,35 @@ func isDisplayable(msg *line.Message) bool {
 		return false
 	}
 	return true
+}
+
+// callInfo describes a call event (ORGCONTP "CALL"), as the connector's
+// handlers/call.go reads it: TYPE "V" is a video call, DURATION is in ms.
+func callInfo(md map[string]string, fromMe bool) (*CallInfo, string) {
+	info := &CallInfo{Video: md["TYPE"] == "V"}
+	kind := "voice call"
+	if info.Video {
+		kind = "video call"
+	}
+	if ms, err := strconv.Atoi(md["DURATION"]); err == nil && ms >= 1000 {
+		info.Seconds = ms / 1000
+	}
+	switch {
+	case info.Seconds > 0:
+		return info, strings.ToUpper(kind[:1]) + kind[1:] + " · " + callDuration(info.Seconds)
+	case fromMe:
+		return info, "Unanswered " + kind
+	default:
+		return info, "Missed " + kind
+	}
+}
+
+// callDuration formats seconds as m:ss or h:mm:ss.
+func callDuration(s int) string {
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // needsDecryption reports whether the text of a message is worth decrypting.

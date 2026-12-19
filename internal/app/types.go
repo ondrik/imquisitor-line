@@ -61,6 +61,15 @@ type Message struct {
 	Placeholder bool `json:"placeholder,omitempty"`
 	// Media is set for pictures and videos, served by /api/media/{id}.
 	Media *MediaInfo `json:"media,omitempty"`
+	// Call is set for call events; Text then describes the call.
+	Call *CallInfo `json:"call,omitempty"`
+}
+
+// CallInfo describes a voice or video call shown in a chat.
+type CallInfo struct {
+	Video bool `json:"video,omitempty"`
+	// Seconds is the call's length; 0 for missed and unanswered calls.
+	Seconds int `json:"seconds,omitempty"`
 }
 
 // Event types pushed to the browser.

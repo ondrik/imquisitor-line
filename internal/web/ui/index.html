@@ -96,6 +96,9 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .bubble { background: var(--theirs); padding: 7px 11px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
 .m.me .bubble { background: var(--mine); color: var(--mine-fg); }
 .bubble.ph { font-style: italic; opacity: .75; }
+.bubble.call { display: inline-flex; align-items: center; gap: 8px; }
+.bubble.call .call-icon { width: 18px; height: 18px; flex: none; fill: currentColor; opacity: .8; }
+.m:not(.me) .bubble.call.missed .call-icon { fill: #e5484d; opacity: 1; }
 .bubble a { color: inherit; }
 .m .t { font-size: 10px; color: var(--fg2); flex: none; }
 .bubble.media, .m.me .bubble.media { padding: 3px; background: transparent; line-height: 0; }
@@ -300,6 +303,20 @@ function senderAvatar(m) {
   return a.cloneNode(true);
 }
 
+// A phone or camera icon for call events (inline SVG; the CSP allows no remote images).
+function callIcon(call) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "call-icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", call.video
+    ? "M4 6h11a2 2 0 0 1 2 2v1.5l4-2.5v10l-4-2.5V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"
+    : "M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z");
+  svg.append(path);
+  return svg;
+}
+
 function setTitle(title) { if (title && document.title !== title) document.title = title; }
 
 async function refreshState() {
@@ -460,7 +477,10 @@ function renderMessages(scroll) {
     }
     const row = el("div", "row");
     let bubble;
-    if (m.media && m.media.kind === "file") {
+    if (m.call) {
+      bubble = el("div", "bubble call" + (m.call.seconds ? "" : " missed"));
+      bubble.append(callIcon(m.call), el("span", "", m.text));
+    } else if (m.media && m.media.kind === "file") {
       bubble = el("div", "bubble file");
       bubble.append(fileCard(m));
     } else if (m.media) {

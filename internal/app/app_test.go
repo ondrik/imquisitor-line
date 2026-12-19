@@ -233,3 +233,23 @@ func TestStartQRLoginReturnsImmediately(t *testing.T) {
 		t.Fatalf("after cancel: step %q", step)
 	}
 }
+
+func TestCallInfo(t *testing.T) {
+	cases := []struct {
+		md     map[string]string
+		fromMe bool
+		want   string
+		video  bool
+	}{
+		{map[string]string{"ORGCONTP": "CALL", "TYPE": "A", "DURATION": "125000"}, false, "Voice call · 2:05", false},
+		{map[string]string{"ORGCONTP": "CALL", "TYPE": "V", "DURATION": "3725000"}, true, "Video call · 1:02:05", true},
+		{map[string]string{"ORGCONTP": "CALL", "TYPE": "A", "DURATION": "0"}, false, "Missed voice call", false},
+		{map[string]string{"ORGCONTP": "CALL", "TYPE": "V"}, true, "Unanswered video call", true},
+	}
+	for _, c := range cases {
+		info, text := callInfo(c.md, c.fromMe)
+		if text != c.want || info.Video != c.video {
+			t.Errorf("callInfo(%v, %v) = %q, video %v; want %q, %v", c.md, c.fromMe, text, info.Video, c.want, c.video)
+		}
+	}
+}
