@@ -489,6 +489,8 @@ async function selectChat(id) {
     messages = msgs;
     older.more = msgs.length > 0;
     renderMessages(true);
+    const box = $("messages");
+    if (older.more && box.scrollHeight <= box.clientHeight + 40) loadOlder();
     markRead();
   } catch (e) {
     $("messages").replaceChildren(el("div", "empty error", "Could not load messages: " + e.message));
@@ -753,6 +755,9 @@ async function loadOlder() {
     older = {more: false, loading: false, error: e.message};
   }
   renderMessagesKeepingPosition();
+  // Keep going while the messages don't fill the view (no scroll bar to pull).
+  const box = $("messages");
+  if (older.more && box.scrollHeight <= box.clientHeight + 40) loadOlder();
 }
 
 // Re-renders while keeping the visible messages in place when content is

@@ -379,7 +379,9 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 		return slices.Clone(chat.messages), nil
 	}
 	chat.loaded, chat.messages = true, out
-	chat.older, chat.noMore = oldestCursor(msgs), len(msgs) < recentMessages
+	// LINE may return fewer messages than asked for even when there are
+	// older ones, so only an empty answer means the chat has no history.
+	chat.older, chat.noMore = oldestCursor(msgs), len(msgs) == 0
 	if n := len(out); n > 0 && out[n-1].Time >= chat.LastTime {
 		chat.LastTime, chat.lastMsgID = out[n-1].Time, out[n-1].ID
 		chat.setPreview(out[n-1])
@@ -546,21 +548,42 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 	}
 	a.mu.Unlock()
 
-	page, err := callResult(a, ctx, func(c *line.Client) ([]*line.Message, error) {
-		return c.GetPreviousMessagesV2WithRequest(ctx, chatID, end, olderPageSize)
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	// The page includes the cursor message itself.
+	// A page may hold only messages that aren't shown (system messages,
+	// calls events…); then fetch the next one, a few pages at most.
 	var fresh []*line.Message
-	for _, m := range page {
-		if m != nil && m.ID != end.MessageID && !seen[m.ID] {
-			seen[m.ID] = true
-			fresh = append(fresh, m)
+	var out []Message
+	noMore := false
+	for pages := 0; pages < 4 && len(out) == 0 && !noMore; pages++ {
+		page, err := callResult(a, ctx, func(c *line.Client) ([]*line.Message, error) {
+			return c.GetPreviousMessagesV2WithRequest(ctx, chatID, end, olderPageSize)
+		})
+		if err != nil {
+			if pages > 0 {
+				break
+			}
+			return nil, false, err
 		}
+		// The page includes the cursor message itself.
+		var batch []*line.Message
+		for _, m := range page {
+			if m != nil && m.ID != end.MessageID && !seen[m.ID] {
+				seen[m.ID] = true
+				batch = append(batch, m)
+			}
+		}
+		if len(batch) == 0 {
+			noMore = true
+			break
+		}
+		fresh = append(fresh, batch...)
+		out = append(a.convertBatch(ctx, chatID, batch), out...)
+		c := oldestCursor(batch)
+		if c == nil {
+			noMore = true
+			break
+		}
+		end = *c
 	}
-	out := a.convertBatch(ctx, chatID, fresh)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -571,7 +594,7 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 	if c := oldestCursor(fresh); c != nil {
 		chat.older = c
 	}
-	chat.noMore = len(fresh) == 0 || len(page) < olderPageSize
+	chat.noMore = noMore
 	chat.messages = append(slices.Clone(out), chat.messages...)
 	return out, !chat.noMore, nil
 }
