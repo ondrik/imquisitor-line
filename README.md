@@ -53,7 +53,10 @@ it too if you don't want them kept.
   the helper on demand, cached in memory up to 200 MB; click a picture to
   enlarge it). Files show as a card with a type badge, name, size and until
   when LINE keeps them; clicking it downloads and decrypts the file and saves it
-  to ~/Downloads (with "Downloading…" and any error shown on the card). Other
+  to ~/Downloads (with "Downloading…" and any error shown on the card). The
+  helper serves only pictures, videos and audio for showing in the page; any
+  other file (HTML, SVG, …) is only ever a download, so it can't run in the
+  helper's page. Other
   non-text messages are shown as placeholders such as `[Voice message]`. Messages that can't be decrypted show
   `[Could not decrypt]`.
 - Sending pictures and files: drag them onto the open chat, paste a picture

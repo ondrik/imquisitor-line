@@ -271,9 +271,22 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, err)
 		return
 	}
+	// Only passive media is shown inline; anything else (HTML, SVG, XML…,
+	// typed by the file name the sender chose) is a download and never runs
+	// on this origin.
+	base, _, _ := strings.Cut(contentType, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	inline := (strings.HasPrefix(base, "image/") && base != "image/svg+xml") ||
+		strings.HasPrefix(base, "video/") || strings.HasPrefix(base, "audio/")
+	if !inline {
+		contentType = "application/octet-stream"
+	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	if name := r.URL.Query().Get("save"); name != "" {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	} else if !inline {
+		w.Header().Set("Content-Disposition", "attachment")
 	}
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	// ServeContent handles Range requests, which <video> needs for seeking.
