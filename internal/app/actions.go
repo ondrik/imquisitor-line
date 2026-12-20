@@ -13,6 +13,12 @@ import (
 	"github.com/beeper/line/pkg/line"
 )
 
+// UnsendPeriod is how long after sending LINE lets the sender unsend a message.
+const UnsendPeriod = 24 * time.Hour
+
+// errUnsendTooOld replaces LINE's "message too old" TalkException (code 71).
+var errUnsendTooOld = errors.New("LINE only lets you unsend a message within 24 hours of sending it")
+
 // Unsend takes back one of the user's messages (LINE allows it for 24 hours).
 func (a *App) Unsend(ctx context.Context, chatID, msgID string) error {
 	if !validMessageID(msgID) {
@@ -27,6 +33,7 @@ func (a *App) Unsend(ctx context.Context, chatID, msgID string) error {
 		}
 	}
 	mine := msg != nil && msg.FromMe
+	tooOld := mine && msg.Time > 0 && time.Since(time.UnixMilli(msg.Time)) >= UnsendPeriod
 	a.mu.Unlock()
 	if chat == nil {
 		return errUnknownChat
@@ -34,8 +41,16 @@ func (a *App) Unsend(ctx context.Context, chatID, msgID string) error {
 	if !mine {
 		return errors.New("only your own messages can be unsent")
 	}
+	if tooOld {
+		return errUnsendTooOld
+	}
 	seq := a.nextReqSeq(false)
 	if err := a.call(ctx, func(c *line.Client) error { return c.UnsendMessage(seq, msgID) }); err != nil {
+		// LINE's clock decides; this also covers a message that crossed
+		// the limit just now, or whose time we don't know.
+		if strings.Contains(err.Error(), "message too old") {
+			return errUnsendTooOld
+		}
 		return fmt.Errorf("unsend failed: %w", err)
 	}
 	a.removeMessage(chatID, msgID, false)

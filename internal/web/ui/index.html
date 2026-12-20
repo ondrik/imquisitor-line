@@ -1240,7 +1240,8 @@ function openMsgMenu(m, anchor) {
   item("Reply", () => setReply(m));
   if (!m.call && !m.post && !m.contact) item("Forward…", () => forwardDialog(m));
   if (m.text && !m.placeholder) item("Copy text", () => navigator.clipboard.writeText(m.text).then(() => toast("Copied")).catch(() => {}));
-  if (m.from_me) item("Unsend", () => unsend(m), "danger");
+  // LINE allows unsending for 24 hours after sending (the helper checks again).
+  if (m.from_me && !(m.time && Date.now() - m.time >= 24 * 3600 * 1000)) item("Unsend", () => unsend(m), "danger");
   document.body.append(menu);
   const a = anchor.getBoundingClientRect();
   menu.style.left = Math.min(Math.max(8, a.left - menu.offsetWidth / 2), window.innerWidth - menu.offsetWidth - 8) + "px";
