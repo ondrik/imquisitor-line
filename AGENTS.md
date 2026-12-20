@@ -33,12 +33,36 @@ go build -o imquisitor-line .
 ```
 
 Pure Go, no cgo (`CGO_ENABLED=0`); it builds on Linux too, so the web UI and most logic can be
-developed without a Mac. CI (`.github/workflows/ci.yml`) runs vet, tests, and builds for
-darwin/arm64, darwin/amd64 and linux/amd64. Keep `gofmt` clean.
+developed without a Mac. CI (`.github/workflows/ci.yml`) runs vet, tests (also with `-race`), the
+UI end-to-end tests, and builds for darwin/arm64, darwin/amd64 and linux/amd64. Keep `gofmt` clean.
 
 Real LINE behaviour can only be checked with a real account: say so when a change hasn't been
 tried against LINE. For UI work, a mock server that serves `internal/web/ui/index.html` (with
 `{{NONCE}}` replaced) and fake `/api/...` JSON is enough to check layout in a headless browser.
+
+### Regression tests and known bugs
+
+```sh
+CGO_ENABLED=1 go test -race ./...            # CI runs this too
+IMQL_KNOWN_BUGS=1 go test ./...              # also run the tests of open bugs (they fail)
+node internal/web/ui/e2e/run.mjs [scenario]  # UI end-to-end tests (Node 22+, Python 3, Chrome)
+```
+
+- `internal/app/regression_test.go` and `internal/web/regression_test.go` hold regression tests
+  for bugs found in review; the fakes (`fakeLINE`, `installFakeLINE`, `newLoggedInApp`, …) are in
+  `internal/app/helpers_test.go`. A test whose bug is still open starts with `knownBug(t, N)`
+  (issue #N): it is skipped unless `IMQL_KNOWN_BUGS=1`. **When you fix bug #N, delete its
+  `knownBug` line(s)** so the test guards the fix. The CI job `known-bugs` runs them with
+  `IMQL_KNOWN_BUGS=1` for information only (never red).
+- `raceEnabled` (`race_test.go` / `norace_test.go`) is true under `-race`;
+  `TestStartQRLoginReturnsImmediately` is a known bug (#6) only there.
+- `internal/web/ui/e2e/`: `mock.py` serves the real `index.html` (nonce and CSP as in
+  `server.go`) with fake `/api/...` data and control endpoints (`/ctl/...`); `cdp.mjs` drives
+  headless Chrome (`$CHROME` or `google-chrome`); `scenarios.mjs` has the scenarios, which assert
+  the correct behaviour; `run.mjs` runs them (all, or the ones named) and exits non-zero on a
+  failure. Scenarios of open bugs are listed in `KNOWN_BUGS` in `run.mjs`: their failures are
+  XFAIL; one that passes is XPASS (a warning: remove its entry). `--html FILE` serves another
+  page, and `IMQL_KNOWN_BUGS=1` treats known bugs as failures, e.g. to check a fix.
 
 ## Releasing
 

@@ -27,3 +27,55 @@ jobs:
           for target in darwin/arm64 darwin/amd64 linux/amd64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -o /dev/null . && echo "built $target"
           done
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test with the race detector
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
+
+  ui-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the page script
+        run: |
+          sed -n '/<script nonce="{{NONCE}}">/,/<\/script>/p' internal/web/ui/index.html | sed '1d;$d' > "$RUNNER_TEMP/page.js"
+          node --check "$RUNNER_TEMP/page.js"
+      - name: UI end-to-end tests (headless Chrome)
+        run: |
+          google-chrome --version
+          node internal/web/ui/e2e/run.mjs
+
+  # Runs the regression tests of the open bugs (skipped elsewhere) so their
+  # failures show in the log. Informational: never makes CI red.
+  known-bugs:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Regression tests of open bugs
+        env:
+          IMQL_KNOWN_BUGS: "1"
+        run: |
+          # Every test function that calls knownBug(t, N).
+          tests=$(find . -name '*_test.go' -exec awk '/^func Test/ { match($0, /Test[A-Za-z0-9_]+/); f = substr($0, RSTART, RLENGTH) } /knownBug\(t, [0-9]+\)/ { print f }' {} + | sort -u | paste -sd'|')
+          echo "Known-bug tests: $tests"
+          go test ./... -run "^($tests)\$" || echo "::notice title=Known bugs::The regression tests of open bugs fail, as expected."
+      - name: Race detector on TestStartQRLoginReturnsImmediately (#6)
+        env:
+          IMQL_KNOWN_BUGS: "1"
+          CGO_ENABLED: "1"
+        run: go test -race ./internal/app -run '^TestStartQRLoginReturnsImmediately$' || echo "::notice title=Known bugs::#6 still races, as expected."

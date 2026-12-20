@@ -1,0 +1,239 @@
+// UI end-to-end scenarios. Each one drives index.html in headless Chrome
+// against mock.py and checks the CORRECT behaviour:
+//   t.need(cond, msg)   a precondition; if it fails the scenario is broken (ERROR)
+//   t.expect(cond, msg) the behaviour under test; failures are collected (FAIL)
+// Scenarios for open bugs are listed in KNOWN_BUGS in run.mjs.
+import {sleep} from "./cdp.mjs";
+
+const T0 = 1766230000000;
+const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " ")`;
+const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
+
+async function reset(t, config = "") {
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A");
+  await t.ctl("/ctl/state?logged_in=1");
+  if (config) await t.ctl("/ctl/config?" + config);
+  await t.ctl("/ctl/reset");
+}
+
+const liveMessage = (id, text) => ({type: "message", chat: "g1", message: {id, chat: "g1", from: "u2", sender_name: "Ann", time: T0 + 5000, text}});
+
+// After logging in again as account B, nothing of account A's open chat is left.
+async function expectCleanAfterRelogin(t, p) {
+  t.need((await p.ev("JSON.stringify(chats.map((c) => c.name))")) === JSON.stringify(["Other account chat"]), "chat list of account B shown after login");
+  t.expect((await p.ev("openChat && openChat.id")) === null, "no chat is open after logging in again");
+  t.expect(!(await p.ev(visible("conv-header"))), "the old chat's header is hidden");
+  t.expect(!(await p.ev(visible("composer"))), "the old chat's composer is hidden");
+  t.expect((await p.ev(TEXT)).trim() === "Select a chat", `the message pane says "Select a chat" (got ${JSON.stringify((await p.ev(TEXT)).slice(0, 80))})`);
+  t.expect((await p.ev("stickerPacks")) === null, "account A's sticker packs are not cached any more");
+  await p.ev("document.getElementById('text').focus(); 1");
+  await p.type("hello");
+  await p.enter();
+  await sleep(500);
+  const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.startsWith("/api/chats/g1/"));
+  t.expect(posts.length === 0, `nothing is sent to account A's chat g1 (got ${JSON.stringify(posts)})`);
+}
+
+async function waitPreviews(p, n) {
+  for (let i = 0; i < 150; i++) {
+    if (await p.ev(`document.querySelectorAll(".link-preview").length >= ${n}`)) return;
+    await sleep(100);
+  }
+}
+
+export const scenarios = {
+  // Control: opening a chat shows its header, messages and composer.
+  async openchat(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      t.expect((await p.ev("document.getElementById('conv-name').textContent")) === "Group", "header shows the chat name");
+      const text = await p.ev(TEXT);
+      for (const m of ["old message 1", "old message 2", "old message 3"]) t.expect(text.includes(m), `"${m}" is shown`);
+      t.expect(await p.ev(visible("composer")), "composer is visible");
+    } finally { await p.close(); }
+  },
+
+  // Control: Enter sends the draft to the open chat and shows the sent message.
+  async send(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("hello there");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 1 && posts[0].path === "/api/chats/g1/send" && posts[0].body.text === "hello there", `one POST /api/chats/g1/send {"text":"hello there"} (got ${JSON.stringify(posts)})`);
+      t.expect((await p.ev("document.getElementById('text').value")) === "", "draft is cleared");
+      t.expect((await p.ev(TEXT)).includes("hello there"), "the sent message is shown");
+    } finally { await p.close(); }
+  },
+
+  // Control: a live message in the open, loaded chat is shown.
+  async livemessage(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await t.ctl("/ctl/push", liveMessage("4", "NEW live message"));
+      await sleep(500);
+      t.expect((await p.ev(TEXT)).includes("NEW live message"), "the live message is shown");
+      t.expect((await p.ev(TEXT)).includes("old message 3"), "the history stays");
+    } finally { await p.close(); }
+  },
+
+  // #12: a message that arrives while the chat is first loading stays.
+  async loadrace(t) {
+    await reset(t, "msgdelay=1200&nmsgs=1");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1'); 1");
+      await sleep(250);
+      await t.ctl("/ctl/push", liveMessage("2", "NEW live message"));
+      await sleep(300);
+      t.need((await p.ev(TEXT)).includes("NEW live message"), "the live message is shown while the chat loads");
+      await sleep(1700);
+      const ids = await p.ev("messages.map((m) => m.id)");
+      // (The page may also have loaded older history, 9000.., by now.)
+      t.expect(JSON.stringify(ids.slice(-2)) === JSON.stringify(["1", "2"]), `messages end with [1, 2] after the load (got ${JSON.stringify(ids.slice(-5))})`);
+      const text = await p.ev(TEXT);
+      t.expect(text.includes("old message 1") && text.includes("NEW live message"), `both messages are shown (got ${JSON.stringify(text.slice(0, 120))})`);
+    } finally { await p.close(); }
+  },
+
+  // #16: an opening chat says "Loading…", also after a read receipt arrives.
+  async loadingread(t) {
+    await reset(t, "msgdelay=1200&nmsgs=1");
+    let p = await t.launch();
+    try {
+      await p.ev("selectChat('g1'); 1");
+      await sleep(250);
+      const text = await p.ev(TEXT);
+      t.expect(text.includes("Loading…") && !text.includes("No recent messages"), `"Loading…" while /messages is slow (got ${JSON.stringify(text.slice(0, 80))})`);
+    } finally { await p.close(); }
+
+    await reset(t, "msgdelay=1500&readsdelay=3000&nmsgs=1");
+    p = await t.launch();
+    try {
+      await p.ev("selectChat('g1'); 1");
+      await sleep(200);
+      t.need((await p.ev(TEXT)).includes("Loading…"), `"Loading…" right after opening`);
+      await t.ctl("/ctl/push", {type: "read", chat: "g1", reads: {u2: T0}});
+      await sleep(200);
+      const text = await p.ev(TEXT);
+      t.expect(text.includes("Loading…") && !text.includes("No recent messages"), `"Loading…" after a read event during the load (got ${JSON.stringify(text.slice(0, 80))})`);
+      await sleep(1500);
+      t.expect((await p.ev(TEXT)).includes("old message 1"), "the history is shown once loaded");
+    } finally { await p.close(); }
+  },
+
+  // #13: an event-stream reconnect keeps the reply target, picked mentions,
+  // loaded older history and scroll position.
+  async reconnect(t) {
+    await reset(t, "nmsgs=40");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("loadOlder()");
+      await p.ev(`document.querySelector('.m[data-id="5"] .reply-btn').click(); 1`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("@An");
+      await sleep(300);
+      t.need(await p.ev(visible("mention-list")), "mention list opens on @An");
+      await p.enter();
+      await p.type("are you there");
+      await p.ev("document.getElementById('messages').scrollTop = 400; 1");
+      await sleep(200);
+      const snap = `({draft: document.getElementById('text').value, reply: replyTarget && replyTarget.id, replyBar: ${visible("reply-bar")}, mentions: pendingMentions.length, n: messages.length, scrollTop: document.getElementById('messages').scrollTop})`;
+      const before = await p.ev(snap);
+      t.need(before.reply === "5" && before.replyBar && before.mentions === 1 && before.n === 70 && before.draft === "@Ann are you there", `set up: ${JSON.stringify(before)}`);
+      const connects = (await t.ctl("/ctl/log")).sse_connects;
+      await t.ctl("/ctl/drop");
+      await sleep(2000);
+      t.need((await t.ctl("/ctl/log")).sse_connects > connects, "the event stream reconnected");
+      const after = await p.ev(snap);
+      t.expect(after.draft === before.draft, `draft kept (got ${JSON.stringify(after.draft)})`);
+      t.expect(after.reply === "5" && after.replyBar, `reply target kept (got ${after.reply}, bar ${after.replyBar})`);
+      t.expect(after.mentions === 1, `picked mention kept (got ${after.mentions})`);
+      t.expect(after.n === 70, `older history kept (got ${after.n} messages, want 70)`);
+      t.expect(Math.abs(after.scrollTop - before.scrollTop) <= 5, `scroll position kept (got ${after.scrollTop}, want ${before.scrollTop})`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path === "/api/chats/g1/send");
+      const b = posts[0]?.body || {};
+      t.expect(posts.length === 1 && b.reply_to === "5" && Array.isArray(b.mentions) && b.mentions.length === 1,
+        `sent as a reply to 5 with the mention (got ${JSON.stringify(posts.map((x) => x.body))})`);
+    } finally { await p.close(); }
+  },
+
+  // #14: the Log out button clears the open chat and per-account caches.
+  async logout(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("toggleStickers(true); 1");
+      await sleep(300);
+      await p.ev("toggleStickers(false); 1");
+      await p.ev("selectChat('g1')");
+      await p.ev("window.confirm = () => true; document.getElementById('logout').click(); 1");
+      await sleep(500);
+      t.need(await p.ev(visible("login")), "login screen shown after Log out");
+      await t.ctl("/ctl/config?account=B");
+      await t.ctl("/ctl/state?logged_in=1");
+      await t.ctl("/ctl/push", {type: "status"});
+      await sleep(800);
+      await expectCleanAfterRelogin(t, p);
+    } finally { await p.close(); }
+  },
+
+  // #14: a logout from another device clears the open chat too, so the
+  // composer can't send to it under the next account.
+  async remotelogout(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("toggleStickers(true); 1");
+      await sleep(300);
+      await p.ev("toggleStickers(false); 1");
+      await p.ev("selectChat('g1')");
+      await t.ctl("/ctl/state?logged_in=0");
+      await t.ctl("/ctl/push", {type: "status"});
+      await sleep(500);
+      t.need(await p.ev(visible("login")), "login screen shown after the remote logout");
+      await t.ctl("/ctl/config?account=B");
+      await t.ctl("/ctl/state?logged_in=1");
+      await t.ctl("/ctl/push", {type: "status"});
+      await sleep(800);
+      await expectCleanAfterRelogin(t, p);
+    } finally { await p.close(); }
+  },
+
+  // #15: each link preview is fetched once, also with more than 300 links.
+  async previews(t) {
+    for (const n of [301, 400]) {
+      await reset(t, `nmsgs=${n}&links=1`);
+      const p = await t.launch();
+      try {
+        await p.ev("window.__pf = 0; const __of = window.fetch; window.fetch = (u, ...a) => { if (String(u).startsWith('/api/preview')) __pf++; return __of(u, ...a); }; 1");
+        await p.ev("selectChat('g1')");
+        await waitPreviews(p, n);
+        t.need((await p.ev("document.querySelectorAll('.link-preview').length")) >= n, `n=${n}: all previews rendered`);
+        const first = await p.ev("__pf");
+        t.expect(first === n, `n=${n}: ${n} preview fetches for the first render (got ${first})`);
+        const per = [];
+        for (let i = 0; i < 3; i++) {
+          await p.ev("__pf = 0; 1");
+          await t.ctl("/ctl/push", {type: "read", chat: "g1", reads: {u2: T0 + i}});
+          await sleep(300);
+          await waitPreviews(p, n);
+          per.push(await p.ev("__pf"));
+        }
+        t.expect(per.every((x) => x === 0), `n=${n}: no preview fetches when a read receipt re-renders the chat (got ${JSON.stringify(per)})`);
+      } finally { await p.close(); }
+    }
+  },
+};

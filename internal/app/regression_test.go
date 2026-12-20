@@ -1,0 +1,405 @@
+package app
+
+// Regression tests for bugs found in a code review. A test that starts with
+// knownBug(t, N) guards issue #N, which is still open: it is skipped unless
+// IMQL_KNOWN_BUGS=1 (and then fails). Remove the knownBug line with the fix.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"sync/atomic"
+	"testing"
+
+	"github.com/beeper/line/pkg/line"
+
+	"github.com/ondrik/imquisitor-line/internal/store"
+)
+
+// #1: a message ingested while Messages() is fetching the first page of a
+// chat must be in the cache once the fetch completes.
+func TestMessageDuringFirstLoadIsKept(t *testing.T) {
+	knownBug(t, 1)
+	started, release := make(chan struct{}), make(chan struct{})
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getRecentMessagesV2": func([]byte) any {
+			close(started)
+			<-release // LINE is slow (E2EE keys, contacts...)
+			return []line.Message{lineText("500", "u2", "uSelf", 1000)}
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 1000}, lastMsgID: "500"}
+
+	done := make(chan []Message)
+	go func() {
+		msgs, err := a.Messages(t.Context(), "u2")
+		if err != nil {
+			t.Error(err)
+		}
+		done <- msgs
+	}()
+	<-started
+	// Bob sends 501 while the first page is loading.
+	a.handleOperation(t.Context(), nil, nil, recvOp("501", "u2", 2000))
+	close(release)
+	<-done
+
+	msgs, _ := a.Messages(t.Context(), "u2")
+	var ids []string
+	for _, m := range msgs {
+		ids = append(ids, m.ID)
+	}
+	a.mu.Lock()
+	last := a.chats["u2"].lastMsgID
+	a.mu.Unlock()
+	if !containsMessage(msgs, "501") {
+		t.Errorf("message 501, received during the first load, is missing from the chat cache %v (lastMsgID %s)", ids, last)
+	}
+}
+
+// #2: a chat-list reload (fullSync) must not commit a snapshot of the message
+// boxes taken before messages that were ingested while it ran.
+func TestChatListReloadKeepsLiveMessages(t *testing.T) {
+	knownBug(t, 2)
+	started, release := make(chan struct{}), make(chan struct{})
+	box := line.MessageBox{ID: "u2", UnreadCount: "0", LastMessages: []line.Message{lineText("500", "u2", "uSelf", 1000)}}
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getMessageBoxes": func([]byte) any {
+			return line.MessageBoxesResponse{MessageBoxes: []line.MessageBox{box}}
+		},
+		"getAllChatMids": func([]byte) any {
+			close(started)
+			<-release // contacts, groups and rooms take seconds
+			return line.GetAllChatMidsResponse{}
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	delete(a.chats, "c1")
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 1000, Preview: "hi 500"}, lastMsgID: "500"}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	r := &run{ctx: ctx, cancel: cancel}
+	done := make(chan error)
+	go func() { done <- a.loadChats(ctx, r, nil) }()
+	<-started
+	// During the reload: a message in an existing chat and the first message
+	// from someone new (u3).
+	a.handleOperation(ctx, r, nil, recvOp("501", "u2", 2000))
+	a.handleOperation(ctx, r, nil, recvOp("600", "u3", 2100))
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	r.bg.Wait() // loadPreviews, refreshChat
+	cancel()
+
+	after := chatByID(a, "u2")
+	a.mu.Lock()
+	lastID := a.chats["u2"].lastMsgID
+	a.mu.Unlock()
+	if after.Unread != 1 {
+		t.Errorf("unread count of u2 = %d, want 1 (message 501 was never read)", after.Unread)
+	}
+	if after.LastTime != 2000 || lastID != "501" || after.Preview != "hi 501" {
+		t.Errorf("u2 went back to the snapshot: LastTime=%d lastMsgID=%s preview=%q, want 2000, 501, \"hi 501\"", after.LastTime, lastID, after.Preview)
+	}
+	if c := chatByID(a, "u3"); c == nil {
+		t.Errorf("chat u3, created by a message during the reload, disappeared from the list")
+	} else if c.Unread != 1 {
+		t.Errorf("u3 unread = %d, want 1", c.Unread)
+	}
+}
+
+// #2: a reload must keep the unread @mention marker of a chat that still has
+// unread messages.
+func TestChatListReloadKeepsMention(t *testing.T) {
+	knownBug(t, 2)
+	box := line.MessageBox{ID: "c1", UnreadCount: "1", LastMessages: []line.Message{lineText("101", "u2", "c1", 1000)}}
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getMessageBoxes": func([]byte) any {
+			return line.MessageBoxesResponse{MessageBoxes: []line.MessageBox{box}}
+		},
+		"getAllChatMids": func([]byte) any { return line.GetAllChatMidsResponse{MemberChatMids: []string{"c1"}} },
+		"getChats":       func([]byte) any { return line.GetChatsResponse{} },
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.chats["c1"].Mentioned, a.chats["c1"].LastTime, a.chats["c1"].lastMsgID = true, 1000, "101"
+	a.unread.Reset(map[string]int{"c1": 1})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &run{ctx: ctx, cancel: cancel}
+	if err := a.loadChats(ctx, r, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.bg.Wait()
+	c := chatByID(a, "c1")
+	if c.Unread != 1 {
+		t.Fatalf("c1 unread = %d after the reload, want 1", c.Unread)
+	}
+	if !c.Mentioned {
+		t.Errorf("unread @mention marker of c1 dropped by the reload")
+	}
+}
+
+// #3: after paging back past maxCachedMessages, a new message trims the cache;
+// the next "Load earlier messages" must continue where the cache now starts,
+// leaving no gap.
+func TestTrimmedCacheLeavesNoHistoryGap(t *testing.T) {
+	knownBug(t, 3)
+	// The chat's history on the server: IDs 1000..1299, time = ID.
+	var history []line.Message
+	for id := 1000; id < 1300; id++ {
+		history = append(history, lineText(strconv.Itoa(id), "u2", "c1", int64(id)))
+	}
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getRecentMessagesV2": func([]byte) any { return history[len(history)-recentMessages:] },
+		"getPreviousMessagesV2WithRequest": func(body []byte) any {
+			var args []json.RawMessage
+			var req struct {
+				EndMessageID line.MessageIDWrapper `json:"endMessageId"`
+				Count        int                   `json:"messagesCount"`
+			}
+			_ = json.Unmarshal(body, &args)
+			_ = json.Unmarshal(args[0], &req)
+			end, _ := strconv.Atoi(req.EndMessageID.MessageID)
+			// The page includes the cursor message itself.
+			i := end - 1000 + 1
+			return history[max(0, i-req.Count-1):i]
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.chats["c1"] = &chatEntry{Chat: Chat{ID: "c1", Name: "Group", Group: true}}
+	ctx := t.Context()
+	if _, err := a.Messages(ctx, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 { // scroll up 4 pages: 250 messages cached
+		if _, _, err := a.OlderMessages(ctx, "c1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.recordSent(Message{ID: "9999", ChatID: "c1", FromMe: true, Time: 5000})
+	if _, _, err := a.OlderMessages(ctx, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := a.Messages(ctx, "c1")
+	prev := 0
+	for _, m := range msgs {
+		id, _ := strconv.Atoi(m.ID)
+		if id == 9999 {
+			continue
+		}
+		if prev != 0 && id != prev+1 {
+			t.Errorf("history gap: message %d is followed by %d; messages %d..%d can't be loaded any more", prev, id, prev+1, id-1)
+		}
+		prev = id
+	}
+}
+
+// #4: logging in again to the same account (after "LINE ended this session",
+// which keeps the session file but drops the tokens) keeps the muted chats.
+func TestReloginKeepsMutedChats(t *testing.T) {
+	knownBug(t, 4)
+	installFakeLINE(t, &fakeLINE{handlers: map[string]func([]byte) any{
+		"getProfile": func([]byte) any { return line.Profile{Mid: "uSelf", DisplayName: "Me"} },
+	}})
+	a := newReactionTestApp(t)
+	a.mu.Lock()
+	a.sess = &store.Session{Mid: "uSelf", AccessToken: "old", NoE2EE: true, MutedChats: []string{"c1"}}
+	a.mu.Unlock()
+	a.sessionEnded(errors.New("V3_TOKEN_CLIENT_LOGGED_OUT"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.mu.Lock()
+	a.login = &loginProc{ctx: ctx, cancel: cancel}
+	a.mu.Unlock()
+	if err := a.finishLogin(ctx, &line.LoginResult{AuthToken: "tok", NoE2EE: true}); err != nil {
+		t.Fatal(err)
+	}
+	a.stopRun(true)
+	a.mu.Lock()
+	muted := a.sess.MutedChats
+	a.mu.Unlock()
+	if len(muted) != 1 || muted[0] != "c1" {
+		t.Errorf("muted chats after logging in again = %v, want [c1]", muted)
+	}
+}
+
+// #5: registering media refs past maxMediaRefs must not drop the most recent
+// ones, whose messages are on screen.
+func TestMediaRefsKeepRecentAfterLimit(t *testing.T) {
+	knownBug(t, 5)
+	a := newReactionTestApp(t)
+	sticker := func(id string) *line.Message {
+		return &line.Message{ID: id, ContentType: contentSticker, ContentMetadata: map[string]string{"STKID": "123"}}
+	}
+	for i := range maxMediaRefs - 1 {
+		a.mediaInfoFor(sticker(strconv.Itoa(i)), "")
+	}
+	// The newest message of an open chat, its picture already downloaded.
+	if a.mediaInfoFor(sticker("shown"), "") == nil {
+		t.Fatal("no media info")
+	}
+	a.media.store("shown", cachedMedia{data: []byte("png"), mime: "image/png"})
+	if _, _, err := a.Media(t.Context(), "shown", false); err != nil {
+		t.Fatal(err)
+	}
+	// One more sticker anywhere (another chat's preview, a live message).
+	a.mediaInfoFor(sticker("next"), "")
+	if _, _, err := a.Media(t.Context(), "shown", false); err != nil {
+		t.Errorf("/api/media/shown after one more media message: %v (the ref registered one step earlier was dropped)", err)
+	}
+}
+
+// #7: resuming a saved revision replays "msg A, read on the phone, msg B" on
+// top of counts loaded from the message boxes (B unread); B stays unread.
+func TestReplayedReadKeepsLaterUnread(t *testing.T) {
+	knownBug(t, 7)
+	a := newLoggedInApp(t)
+	// What loadChats builds from the boxes: last message 201 @2000, 1 unread.
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 2000}, lastMsgID: "201"}
+	a.unread.Reset(map[string]int{"u2": 1})
+	ctx := t.Context()
+	// Replay from the saved revision.
+	a.handleOperation(ctx, nil, nil, recvOp("200", "u2", 1000))
+	a.handleOperation(ctx, nil, nil, line.Operation{Type: opSendChatChecked, Param1: "u2", Param2: "200", CreatedTime: "1500"})
+	a.handleOperation(ctx, nil, nil, recvOp("201", "u2", 2000))
+	if got := a.unread.Get("u2"); got != 1 {
+		t.Errorf("unread after replay = %d, want 1 (201 was sent after the read)", got)
+	}
+}
+
+// Control for #7: a live read of the newest message clears the count.
+func TestLiveReadClearsUnread(t *testing.T) {
+	a := newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}}
+	ctx := t.Context()
+	a.handleOperation(ctx, nil, nil, recvOp("300", "u2", 3000))
+	a.handleOperation(ctx, nil, nil, recvOp("301", "u2", 3100))
+	a.handleOperation(ctx, nil, nil, line.Operation{Type: opSendChatChecked, Param1: "u2", Param2: "301", CreatedTime: "3200"})
+	if got := a.unread.Get("u2"); got != 0 {
+		t.Errorf("unread after reading the newest message = %d, want 0", got)
+	}
+}
+
+// #8: an unsent last message leaves the chat-list preview and the unread
+// count.
+func TestUnsendUpdatesPreviewAndUnread(t *testing.T) {
+	knownBug(t, 8)
+	a := newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}}
+	ctx := t.Context()
+	a.handleOperation(ctx, nil, nil, recvOp("300", "u2", 3000))
+	a.handleOperation(ctx, nil, nil, recvOp("301", "u2", 3100))
+	a.handleOperation(ctx, nil, nil, line.Operation{Type: opUnsendRemote, Param1: "u2", Param2: "301"})
+	c := chatByID(a, "u2")
+	if c.Preview == "hi 301" {
+		t.Errorf("unsent message still shown as the chat preview")
+	}
+	if c.Unread != 1 {
+		t.Errorf("unread = %d, want 1 (only 300 is left)", c.Unread)
+	}
+}
+
+// #8: the media of an unsent message is no longer served.
+func TestUnsendDropsMedia(t *testing.T) {
+	knownBug(t, 8)
+	a := newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}}
+	stk := line.Message{ID: "302", From: "u2", To: "uSelf", ContentType: contentSticker, CreatedTime: "3000",
+		ContentMetadata: map[string]string{"STKID": "123"}}
+	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: opReceiveMessage, Message: &stk})
+	a.media.store("302", cachedMedia{data: []byte("png"), mime: "image/png"})
+	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: opUnsendRemote, Param1: "u2", Param2: "302"})
+	if _, _, err := a.Media(t.Context(), "302", false); err == nil {
+		t.Errorf("media of an unsent message is still served")
+	}
+}
+
+// #9: op 126 (invitation cancelled, Param3 = invitee) removes our invite card.
+func TestCancelledInvitationRemovesInvite(t *testing.T) {
+	knownBug(t, 9)
+	a := newLoggedInApp(t)
+	a.chats["c9"] = &chatEntry{Chat: Chat{ID: "c9", Name: "Party", Group: true, Invited: true}}
+	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: 126, Param1: "c9", Param2: "u2", Param3: "uSelf"})
+	if chatByID(a, "c9") != nil {
+		t.Errorf("invite card for c9 stays after the invitation was cancelled")
+	}
+}
+
+// Control for #9: someone else's cancelled invitation keeps the group.
+func TestCancelledInvitationOfOtherKeepsGroup(t *testing.T) {
+	a := newLoggedInApp(t)
+	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: 126, Param1: "c1", Param2: "u2", Param3: "u7"})
+	if chatByID(a, "c1") == nil {
+		t.Errorf("a group was dropped because someone else's invitation was cancelled")
+	}
+}
+
+// #9: op 127 (left the group on another device) removes the group and its
+// unread count.
+func TestGroupLeftOnOtherDeviceIsRemoved(t *testing.T) {
+	knownBug(t, 9)
+	a := newLoggedInApp(t)
+	a.unread.Reset(map[string]int{"c1": 3})
+	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: 127, Param1: "c1"})
+	if chatByID(a, "c1") != nil || a.unread.Total() != 0 {
+		t.Errorf("group left on the phone stays in the list (unread total %d)", a.unread.Total())
+	}
+}
+
+// #10: a failed GetPageInfo (here a 503) is not cached as "no preview".
+func TestPreviewRetriedAfterFailure(t *testing.T) {
+	knownBug(t, 10)
+	var fail atomic.Bool
+	fail.Store(true)
+	f := &fakeLINE{raw: map[string]func(*http.Request) *http.Response{
+		"get": func(r *http.Request) *http.Response {
+			if fail.Load() {
+				return jsonResp(r, 503, `{}`)
+			}
+			return jsonResp(r, 200, `{"code":0,"result":{"title":"Example","summary":"x","domain":"example.com"}}`)
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	const u = "https://example.com/"
+	if p, err := a.Preview(t.Context(), u); p != nil {
+		t.Fatalf("first call: %+v %v", p, err)
+	}
+	fail.Store(false) // LINE is back
+	if p, err := a.Preview(t.Context(), u); p == nil {
+		t.Errorf("link preview stays empty after a transient failure (err %v)", err)
+	}
+}
+
+// #10: errNotLoggedIn while the token is missing (reconnecting) is not cached
+// either.
+func TestPreviewRetriedAfterNotLoggedIn(t *testing.T) {
+	knownBug(t, 10)
+	f := &fakeLINE{raw: map[string]func(*http.Request) *http.Response{
+		"get": func(r *http.Request) *http.Response {
+			return jsonResp(r, 200, `{"code":0,"result":{"title":"Example","summary":"x","domain":"example.com"}}`)
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.mu.Lock()
+	a.sess.AccessToken = ""
+	a.mu.Unlock()
+	const u = "https://example.com/"
+	_, _ = a.Preview(t.Context(), u)
+	a.mu.Lock()
+	a.sess.AccessToken = "tok"
+	a.mu.Unlock()
+	if p, _ := a.Preview(t.Context(), u); p == nil {
+		t.Errorf("link preview stays empty after the token came back")
+	}
+}
