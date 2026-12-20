@@ -235,6 +235,20 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .ep-grid .ep-head { grid-column: 1 / -1; align-self: end; font-size: 12px; color: var(--fg2); padding: 4px 2px 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ep-grid .sp-msg { grid-column: 1 / -1; }
+.ep-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--fg2); }
+.ep-foot input { margin: 0; }
+#composer { position: relative; }
+/* Suggestions while typing: a strip floating just above the composer. */
+#suggest { position: absolute; left: 12px; bottom: calc(100% + 4px); z-index: 5; display: flex; align-items: center; gap: 2px;
+  max-width: calc(100% - 24px); overflow-x: auto; padding: 3px; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+#suggest.hidden { display: none; }
+#suggest button { flex: none; width: 36px; height: 36px; padding: 0; background: transparent; border-radius: 7px;
+  font-size: 22px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+#suggest button:hover, #suggest button.active { background: var(--bg3); }
+#suggest button.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+#suggest img { width: 28px; height: 28px; object-fit: contain; }
 .chat .muted-icon { color: var(--fg2); font-size: 11px; flex: none; }
 .badge.invite { background: var(--bg3); color: var(--fg); }
 #conv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -349,8 +363,9 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
       </div>
       <div id="mention-list" class="hidden" role="listbox"></div>
       <div id="sticker-panel" class="hidden"><div class="sp-tabs" role="tablist"></div><div class="sp-grid"></div></div>
-      <div id="emoji-panel" class="hidden" role="dialog" aria-label="Emoji"><div class="sp-tabs" role="tablist" aria-label="Emoji categories"></div><div class="ep-grid" role="tabpanel"></div></div>
+      <div id="emoji-panel" class="hidden" role="dialog" aria-label="Emoji"><div class="sp-tabs" role="tablist" aria-label="Emoji categories"></div><div class="ep-grid" role="tabpanel"></div><label class="ep-foot"><input type="checkbox" id="suggest-on"> Suggest emoji while typing</label></div>
       <form id="composer" class="hidden">
+        <div id="suggest" class="hidden" role="listbox" aria-label="Suggestions"></div>
         <button type="button" id="attach" title="Send files or pictures" aria-label="Send files or pictures"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
         <button type="button" id="sticker-btn" title="Send a sticker" aria-label="Send a sticker" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c.8 0 1.5.1 2.2.3"/><path d="M15 3.3V7a2 2 0 0 0 2 2h3.7"/><path d="M14.2 3.3 20.7 9.8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></svg></button>
         <button type="button" id="emoji-btn" title="Insert an emoji" aria-label="Insert an emoji" aria-expanded="false" aria-controls="emoji-panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-8.5-9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/><path d="M16 5h6M19 2v6"/></svg></button>
@@ -500,7 +515,7 @@ function setTitle(title) { if (title && document.title !== title) document.title
 function resetSession() {
   openChat = null; messages = []; reads = {}; loadingMessages = false;
   older = {more: false, loading: false};
-  clearReply(); pendingMentions = []; pendingEmoji = []; closeMentionPick();
+  clearReply(); pendingMentions = []; pendingEmoji = []; closeMentionPick(); hideSuggest();
   $("conv-header").classList.add("hidden");
   $("composer").classList.add("hidden");
   toggleStickers(false); toggleEmoji(false);
@@ -638,6 +653,7 @@ async function selectChat(id) {
   pendingMentions = [];
   pendingEmoji = [];
   closeMentionPick();
+  hideSuggest();
   renderUploads();
   $("conv-name").textContent = chat.name;
   avatarEl(chat, $("conv-avatar"));
@@ -1704,6 +1720,421 @@ function emojiIn(text, mentions) {
   return out;
 }
 
+// Suggestions while typing: for the word just before the caret (at least two
+// letters, matched case- and accent-insensitively from its start), a strip
+// above the composer offers Unicode emoji by English keyword (and a few Czech
+// words) and then the user's LINE emoji whose text matches; an exact match
+// comes first. Picking one adds it after the word, with a space, and keeps the
+// word (a LINE emoji goes in as its text, like from the picker). Tab picks the
+// highlighted (or first) one, ↑/↓ move the highlight, Enter picks it only if
+// one is highlighted (else it sends), Escape hides the strip.
+// "keywords: emoji..." per line; every emoji is one of EMOJI_SETS.
+const EMOJI_KEYWORDS = `
+love luv: ❤️ 😍 🥰 😘 💕
+heart hearts: ❤️ 💕 💖 💗 💓
+like likes: 👍 ❤️ 😍
+ok okay: 👌 👍 🆗
+haha hahaha hehe lol lmao rofl funny: 😂 🤣 😆 😄
+laugh laughing: 😂 🤣 😆
+thanks thank thx ty: 🙏 😊 🤗
+please pls plz: 🙏 🥺
+yes yeah yep yup sure: 👍 ✅ 👌
+no nope nah: 🙅 ❌ 👎
+sad unhappy upset: 😢 😞 😔 🙁
+cry crying tears: 😭 😢 😥
+happy glad joy: 😊 😄 😁 🥳
+smile smiling smiley: 😊 🙂 😀 😄 😁
+grin: 😁 😀
+wink: 😉 😜
+blush shy: 😊 😳 🤭
+cute aww: 🥰 🥺 😍
+miss: 🥺 😢
+party: 🥳 🎉 🎊 🎈
+celebrate celebration: 🎉 🥳 🎊
+congrats congratulations: 🎉 🥳 👏 🎊
+birthday bday: 🎂 🎉 🎁 🥳 🎈
+cake: 🎂 🍰
+gift present: 🎁
+balloon: 🎈
+coffee: ☕
+tea: 🍵
+beer beers: 🍺
+wine: 🍷 🥂
+cheers toast drink drinks: 🥂 🍺 🍷
+dog dogs puppy doggo: 🐶
+cat cats kitty kitten: 🐱
+mouse: 🐭
+hamster: 🐹
+rabbit bunny: 🐰
+fox: 🦊
+bear: 🐻
+panda: 🐼
+koala: 🐨
+tiger: 🐯
+lion: 🦁
+cow: 🐮
+pig: 🐷
+frog: 🐸
+monkey: 🐵
+chicken: 🐔 🐤
+penguin: 🐧
+bird birds: 🐦 🐤
+duck: 🦆
+owl: 🦉
+horse: 🐴
+unicorn: 🦄
+bee: 🐝
+butterfly: 🦋
+snail: 🐌
+bug ladybug: 🐞
+turtle: 🐢
+snake: 🐍
+octopus: 🐙
+dolphin: 🐬
+whale: 🐳
+fish: 🐟
+fire lit: 🔥
+cool: 😎 🆒
+sleep sleepy sleeping zzz: 😴 💤 🥱
+tired: 😴 😩 🥱
+night goodnight: 🌙 😴 💤
+morning: ☀️ ☕
+wow omg: 😮 😲 🤯 😱
+shock shocked: 😱 😲
+surprise surprised: 😮 😲
+hi hello hey hiya: 👋 😊
+bye goodbye cya: 👋
+wave: 👋 🌊
+kiss kisses: 😘 💋 😗
+hug hugs: 🤗
+angry mad: 😠 😡 🤬 💢
+annoyed: 😒 🙄
+eyeroll: 🙄
+sorry: 🙇 😔 🙏
+bow: 🙇
+clap applause bravo: 👏
+think thinking hmm: 🤔
+confused: 😕 🤔
+idk shrug: 🤷
+facepalm: 🤦
+nervous: 😬 😅 😰
+oops: 😅 🤭
+awkward cringe: 😬 😅
+scared afraid fear: 😨 😱 😰
+crazy silly: 🤪 😜 😝
+tongue: 😛 😝
+yum yummy delicious tasty: 😋 🤤
+hungry food eat: 😋 🍔 🍕 🍜
+drool: 🤤
+sick ill: 🤒 😷 🤢
+hurt: 🤕
+puke vomit: 🤮
+hot: 🥵 🔥
+cold freezing: 🥶 ❄️
+drunk dizzy: 🥴 😵
+mindblown: 🤯
+cowboy: 🤠
+nerd geek smart: 🤓 🧠
+quiet secret shh: 🤫 🤐
+rich money cash: 💰 🤑 💳
+angel innocent: 😇
+devil evil: 😈 👿
+ghost: 👻
+alien: 👽
+robot: 🤖
+poop: 💩
+skull dead: 💀
+clown: 🤡
+good great nice awesome: 👍 👌 😎 ✨
+perfect: 💯 👌
+bad: 👎 😞
+strong muscle gym: 💪
+pray hope: 🙏 🤞
+luck lucky: 🍀 🤞
+fist punch: 👊 ✊
+yay hooray: 🙌 🥳 🎉
+deal handshake: 🤝
+peace victory: ✌️
+rock: 🤘
+point: 👉 👆
+look eyes see: 👀
+star stars: ⭐ 🌟 ✨
+sparkle sparkles shiny: ✨
+sun sunny: ☀️
+rain rainy umbrella: ☔
+snow winter snowman: ❄️ ⛄
+rainbow: 🌈
+lightning: ⚡
+moon: 🌙
+ocean sea: 🌊
+beach summer vacation holiday: 🏖️ ☀️
+mountain mountains: ⛰️
+world earth: 🌍
+flower flowers: 🌸 🌹 🌷 🌻
+rose: 🌹
+tree: 🌲
+plant: 🌱
+clover: 🍀
+autumn leaf: 🍁
+christmas xmas: 🎄 🎁
+halloween pumpkin: 🎃
+win winner trophy champion: 🏆 🥇
+apple: 🍎
+orange: 🍊
+lemon: 🍋
+banana: 🍌
+watermelon: 🍉
+grapes: 🍇
+strawberry: 🍓
+cherry: 🍒
+peach: 🍑
+avocado: 🥑
+bread: 🍞
+cheese: 🧀
+burger hamburger: 🍔
+fries: 🍟
+pizza: 🍕
+hotdog: 🌭
+sushi: 🍣
+ramen noodles: 🍜
+rice: 🍙
+donut: 🍩
+cookie cookies: 🍪
+chocolate: 🍫
+icecream ice: 🍦
+football soccer: ⚽
+basketball: 🏀
+tennis: 🎾
+game games gaming: 🎮 🎲
+target: 🎯
+guitar: 🎸
+music song: 🎵 🎶 🎧
+sing karaoke: 🎤
+movie film cinema: 🎬
+camera photo: 📷
+phone call: 📱
+computer laptop work: 💻
+watch: ⌚
+idea: 💡
+book books read study: 📚
+write note: 📝 ✍️
+key: 🔑
+lock: 🔒
+box package: 📦
+calendar date: 📅
+time late clock: ⏰ ⌛
+car drive: 🚗
+taxi: 🚕
+bus: 🚌
+train: 🚆
+plane flight fly travel trip: ✈️
+rocket: 🚀
+bike: 🚲
+home house: 🏠
+office: 🏢
+hospital: 🏥
+school: 🏫
+dance dancing: 💃 🕺
+run running: 🏃
+yoga: 🧘
+baby: 👶
+family: 👪
+brain: 🧠
+check done: ✅ ✔️
+wrong: ❌
+warning: ⚠️
+question: ❓
+hundred: 💯
+boom: 💥
+sweat: 💦 😓
+chat talk: 💬
+dream: 💭
+broken heartbreak: 💔
+new: 🆕
+ahoj čau: 👋 😊
+díky děkuji: 🙏 😊
+ano: 👍 ✅
+ne: 🙅 ❌
+láska miluju: ❤️ 😍 🥰
+smutný: 😢 😞
+pivo: 🍺
+káva kafe: ☕
+pes: 🐶
+kočka: 🐱
+dort narozeniny: 🎂 🎉
+`;
+const SUGGEST_KEY = "imql-suggest";
+const SUGGEST_MAX = 8;
+// Lower case without accents, so "Díky", "diky" and "díky" match alike.
+const fold = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const emojiKeywords = EMOJI_KEYWORDS.trim().split("\n").flatMap((line) => {
+  const [words, list] = line.split(":");
+  const emoji = list.trim().split(" ");
+  return words.trim().split(" ").map((w) => ({word: fold(w), emoji}));
+});
+let suggest = null;            // {start, end, items: [item], index} while the strip is shown
+let suggestDismissed = null;   // {before, start}: Escape hid the strip for this word
+let lineEmojiFailed = 0;       // when loading the LINE emoji for suggestions last failed
+
+function suggestOn() {
+  try { return localStorage.getItem(SUGGEST_KEY) !== "0"; } catch (e) { return true; }
+}
+
+// The word just before the caret: {start, end, word} (UTF-16 offsets), or
+// null if there is none to suggest for (fewer than two letters, the caret in
+// the middle of a word, a selection, a mention being typed).
+function wordAtCaret(input) {
+  if (input.selectionStart !== input.selectionEnd) return null;
+  const end = input.selectionStart, before = input.value.slice(0, end);
+  if (/[\p{L}\p{M}\p{N}_]/u.test(input.value.charAt(end))) return null;
+  if (/(^|\s)@[^\s@]{0,30}$/.test(before)) return null;
+  const m = /(?:^|[^\p{L}\p{M}\p{N}_@#(])([\p{L}\p{M}]{2,30})$/u.exec(before);
+  if (!m) return null;
+  return {start: end - m[1].length, end, word: m[1]};
+}
+
+// Unicode emoji for a word: exact keyword matches first, then keywords
+// starting with it (shorter keywords first).
+function unicodeSuggestions(word) {
+  const q = fold(word), out = [];
+  const hits = emojiKeywords.filter((k) => k.word.startsWith(q))
+    .sort((a, b) => (b.word === q) - (a.word === q) || a.word.length - b.word.length);
+  for (const k of hits) for (const u of k.emoji) if (!out.includes(u)) out.push(u);
+  return out.map((u) => ({u}));
+}
+
+// LINE emoji whose text, e.g. "(smile)" or "(big smile)", has a word starting
+// with the typed one; an exact match first.
+function lineSuggestions(word, packs) {
+  const q = fold(word), out = [];
+  for (const p of packs) {
+    for (const e of p.emoji) {
+      const t = fold(e.text.replace(/^\(|\)$/g, "").trim());
+      if (!t) continue;
+      const rank = t === q ? 0 : t.startsWith(q) ? 1 : t.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q)) ? 2 : -1;
+      if (rank >= 0) out.push({rank, item: {product: p.id, emoji: e.id, text: e.text}});
+    }
+  }
+  return out.sort((a, b) => a.rank - b.rank).map((x) => x.item);
+}
+
+// The LINE emoji packs if they are loaded; otherwise starts loading them (at
+// most once a minute after a failure, which is not shown) and returns null.
+function lineEmojiForSuggest() {
+  if (lineEmojiPacks && lineEmojiPacks.done) return lineEmojiPacks.value;
+  if (!lineEmojiPacks) {
+    if (Date.now() - lineEmojiFailed < 60000) return null;
+    lineEmojiPacks = api("/api/emoji").catch((e) => { lineEmojiPacks = null; throw e; });
+  }
+  const p = lineEmojiPacks;
+  if (!p.watched) {
+    p.watched = true;
+    p.then((v) => { p.done = true; p.value = v; updateSuggest(); },
+      () => { lineEmojiFailed = Date.now(); });
+  }
+  return null;
+}
+
+function composerUsable() {
+  return !!openChat && !$("composer").classList.contains("hidden") && !$("text").disabled;
+}
+
+function updateSuggest() {
+  const input = $("text");
+  const w = suggestOn() && composerUsable() && document.activeElement === input && !mentionPick ? wordAtCaret(input) : null;
+  if (!w) { suggestDismissed = null; return hideSuggest(); }
+  const before = input.value.slice(0, w.start);
+  if (suggestDismissed && suggestDismissed.start === w.start && suggestDismissed.before === before) return hideSuggest();
+  suggestDismissed = null;
+  const uni = unicodeSuggestions(w.word);
+  const packs = lineEmojiForSuggest();
+  const line = packs ? lineSuggestions(w.word, packs) : [];
+  // Unicode emoji first, but leave room for a few LINE emoji.
+  const nLine = Math.min(line.length, SUGGEST_MAX - Math.min(uni.length, SUGGEST_MAX - 2));
+  const items = [...uni.slice(0, SUGGEST_MAX - nLine), ...line.slice(0, nLine)];
+  if (!items.length) return hideSuggest();
+  const same = suggest && suggest.start === w.start && suggest.end === w.end &&
+    JSON.stringify(suggest.items) === JSON.stringify(items);
+  suggest = {start: w.start, end: w.end, word: w.word, items, index: same ? suggest.index : -1};
+  renderSuggest();
+}
+
+function renderSuggest() {
+  const strip = $("suggest");
+  strip.replaceChildren();
+  suggest.items.forEach((item, i) => {
+    const b = el("button", i === suggest.index ? "active" : "");
+    b.type = "button";
+    b.tabIndex = -1;
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", String(i === suggest.index));
+    if (item.u) {
+      b.textContent = item.u;
+      b.title = item.u;
+    } else {
+      b.title = item.text;
+      b.setAttribute("aria-label", "LINE emoji " + item.text);
+      const img = new Image();
+      img.alt = item.text;
+      img.src = sticonSrc(item);
+      b.append(img);
+    }
+    // mousedown: keep the focus (and caret) in the draft.
+    b.onmousedown = (e) => { e.preventDefault(); pickSuggest(i); };
+    strip.append(b);
+  });
+  strip.classList.remove("hidden");
+  const active = strip.children[suggest.index];
+  if (active) active.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+function hideSuggest() {
+  suggest = null;
+  $("suggest").classList.add("hidden");
+  $("suggest").replaceChildren();
+}
+
+// Adds the chosen emoji after the typed word (with a space), keeping the word.
+function pickSuggest(i) {
+  const input = $("text"), s = suggest, item = s && s.items[i];
+  if (!item) return;
+  hideSuggest();
+  if (input.value.slice(s.start, s.end) !== s.word) return;
+  input.focus();
+  input.setSelectionRange(s.end, s.end);
+  insertIntoDraft(" ");
+  insertEmoji(item);
+}
+
+// Keys for the strip; returns true if the key was used.
+function suggestKey(e) {
+  if (!suggest || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return false;
+  const n = suggest.items.length;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    suggest.index = suggest.index < 0 ? (e.key === "ArrowDown" ? 0 : n - 1)
+      : (suggest.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    renderSuggest();
+  } else if (e.key === "Tab" && !e.shiftKey) {
+    pickSuggest(Math.max(suggest.index, 0));
+  } else if (e.key === "Enter" && !e.shiftKey && suggest.index >= 0) {
+    pickSuggest(suggest.index);
+  } else if (e.key === "Escape") {
+    const input = $("text");
+    suggestDismissed = {start: suggest.start, before: input.value.slice(0, suggest.start)};
+    hideSuggest();
+  } else {
+    return false;
+  }
+  e.preventDefault();
+  return true;
+}
+
+$("suggest-on").checked = suggestOn();
+$("suggest-on").onchange = () => {
+  try { localStorage.setItem(SUGGEST_KEY, $("suggest-on").checked ? "1" : "0"); } catch (e) { /* ignore */ }
+  if (!$("suggest-on").checked) hideSuggest();
+};
+
 $("emoji-btn").onclick = () => toggleEmoji();
 // Escape (with focus in the panel) or a click outside closes the panel. The
 // event's path is checked, not the target: a tab click re-renders the tabs.
@@ -1874,7 +2305,7 @@ async function send(e) {
     const emoji = emojiIn(text, mentions);
     if (emoji.length) body.emoji = emoji;
     const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", body);
-    input.value = ""; autosize();
+    input.value = ""; autosize(); hideSuggest();
     pendingMentions = []; pendingEmoji = [];
     if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
@@ -2017,11 +2448,17 @@ $("logout").onclick = () => {
 $("search").oninput = renderChats;
 $("composer").onsubmit = send;
 $("text").oninput = () => {
-  autosize(); updateMentionPick();
+  autosize(); updateMentionPick(); updateSuggest();
   if (!$("text").value) pendingEmoji = [];
 };
-$("text").addEventListener("click", () => updateMentionPick());
-$("text").addEventListener("blur", () => setTimeout(closeMentionPick, 150));
+$("text").addEventListener("click", () => { updateMentionPick(); updateSuggest(); });
+$("text").addEventListener("keyup", (e) => {
+  if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key) || (!suggest && /^Arrow(Up|Down)$/.test(e.key))) updateSuggest();
+});
+$("text").addEventListener("blur", () => setTimeout(() => {
+  closeMentionPick();
+  if (document.activeElement !== $("text")) hideSuggest();
+}, 150));
 $("attach").onclick = () => $("file-input").click();
 $("file-input").onchange = () => {
   sendFiles(Array.from($("file-input").files));
@@ -2075,6 +2512,7 @@ $("text").onkeydown = (e) => {
     if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickMention(mentionPick.index); return; }
     if (e.key === "Escape") { e.preventDefault(); closeMentionPick(); return; }
   }
+  if (suggestKey(e)) return;
   if (e.key === "Escape" && emojiPanelOpen()) { e.preventDefault(); toggleEmoji(false); return; }
   if (e.key === "Escape" && replyTarget) { e.preventDefault(); clearReply(); return; }
   if (e.key === "Escape" && !$("sticker-panel").classList.contains("hidden")) { e.preventDefault(); toggleStickers(false); return; }
