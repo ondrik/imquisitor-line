@@ -54,8 +54,8 @@ node internal/web/ui/e2e/run.mjs [scenario]  # UI end-to-end tests (Node 22+, Py
   (issue #N): it is skipped unless `IMQL_KNOWN_BUGS=1`. **When you fix bug #N, delete its
   `knownBug` line(s)** so the test guards the fix. The CI job `known-bugs` runs them with
   `IMQL_KNOWN_BUGS=1` for information only (never red).
-- `raceEnabled` (`race_test.go` / `norace_test.go`) is true under `-race`;
-  `TestStartQRLoginReturnsImmediately` is a known bug (#6) only there.
+- `raceEnabled` (`race_test.go` / `norace_test.go`) is true under `-race`, for a bug that
+  shows only there (`if raceEnabled { knownBug(t, N) }`).
 - `internal/web/ui/e2e/`: `mock.py` serves the real `index.html` (nonce and CSP as in
   `server.go`) with fake `/api/...` data and control endpoints (`/ctl/...`); `cdp.mjs` drives
   headless Chrome (`$CHROME` or `google-chrome`); `scenarios.mjs` has the scenarios, which assert

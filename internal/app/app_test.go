@@ -199,9 +199,6 @@ func (blockingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // StartQRLogin must not wait for LINE: the HTTP handler calls it.
 func TestStartQRLoginReturnsImmediately(t *testing.T) {
-	if raceEnabled {
-		knownBug(t, 6) // the login goroutine reads newClient after the test restored it
-	}
 	orig := newClient
 	newClient = func(token string) *line.Client {
 		c := line.NewClient(token)

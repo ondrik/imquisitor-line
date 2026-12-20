@@ -74,8 +74,3 @@ jobs:
           tests=$(find . -name '*_test.go' -exec awk '/^func Test/ { match($0, /Test[A-Za-z0-9_]+/); f = substr($0, RSTART, RLENGTH) } /knownBug\(t, [0-9]+\)/ { print f }' {} + | sort -u | paste -sd'|')
           echo "Known-bug tests: $tests"
           go test ./... -run "^($tests)\$" || echo "::notice title=Known bugs::The regression tests of open bugs fail, as expected."
-      - name: Race detector on TestStartQRLoginReturnsImmediately (#6)
-        env:
-          IMQL_KNOWN_BUGS: "1"
-          CGO_ENABLED: "1"
-        run: go test -race ./internal/app -run '^TestStartQRLoginReturnsImmediately$' || echo "::notice title=Known bugs::#6 still races, as expected."

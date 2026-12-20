@@ -34,7 +34,7 @@ func (a *App) StartQRLogin() error {
 	if err != nil {
 		return err
 	}
-	go func() { a.finishAttempt(ctx, a.qrLogin(ctx)) }()
+	a.loginWG.Go(func() { a.finishAttempt(ctx, a.qrLogin(ctx)) })
 	return nil
 }
 
@@ -49,7 +49,7 @@ func (a *App) StartEmailLogin(email, password string) error {
 	if err != nil {
 		return err
 	}
-	go func() { a.finishAttempt(ctx, a.emailLogin(ctx, email, password)) }()
+	a.loginWG.Go(func() { a.finishAttempt(ctx, a.emailLogin(ctx, email, password)) })
 	return nil
 }
 
