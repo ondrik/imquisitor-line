@@ -99,7 +99,13 @@ it too if you don't want them kept.
   and unsend your own messages (LINE allows it for 24 hours).
 - Voice messages play in the chat; locations show as a card with an "Open in
   Maps" link; shared contacts and group notes/albums show as cards.
-- LINE emoji inside text messages are shown as pictures.
+- Emoji: the ☺ button next to the sticker button opens an emoji picker with
+  ordinary emoji (a few categories and a "recently used" tab) and the LINE
+  emoji packs your account owns. An ordinary emoji is inserted as text; a
+  LINE emoji is inserted as its text, e.g. `(smile)`, and sent as a LINE
+  emoji inside the text message (if you edit that text before sending, it
+  goes as plain text). LINE emoji inside received text messages are shown as
+  pictures.
 - Links get a preview (title, description and picture) from LINE's page
   info service, as in the LINE apps.
 - Group invitations show in the chat list with Join and Decline.
@@ -109,8 +115,7 @@ it too if you don't want them kept.
   encryption key automatically (as the LINE apps do).
 
 Not supported: sending voice messages, sending videos as LINE videos (they
-go as files), sending LINE emoji inside text, replying with pictures or
-files, creating groups. Forwarded pictures and videos are sent as files.
+go as files), replying with pictures or files, creating groups. Forwarded pictures and videos are sent as files.
 
 ## Build
 

@@ -28,6 +28,7 @@ const (
 type fakeBackend struct {
 	mu        sync.Mutex
 	sent      []string
+	sentEmoji [][]app.InlineEmoji
 	files     []string
 	reacted   []string
 	stickers  []string
@@ -48,9 +49,10 @@ func (f *fakeBackend) Messages(context.Context, string) ([]app.Message, error) {
 func (f *fakeBackend) OlderMessages(context.Context, string) ([]app.Message, bool, error) {
 	return []app.Message{{ID: "m0", Text: "older"}}, false, nil
 }
-func (f *fakeBackend) Send(_ context.Context, chat, text, replyTo string, _ []app.Mention) (*app.Message, error) {
+func (f *fakeBackend) Send(_ context.Context, chat, text, replyTo string, _ []app.Mention, emoji []app.InlineEmoji) (*app.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sentEmoji = append(f.sentEmoji, emoji)
 	if replyTo != "" {
 		text += " (reply to " + replyTo + ")"
 	}
@@ -98,6 +100,9 @@ func (f *fakeBackend) Sticon(context.Context, string, string) ([]byte, string, e
 }
 func (f *fakeBackend) StickerPacks(context.Context) ([]app.StickerPack, error) {
 	return []app.StickerPack{{ID: "1", Name: "Pack", Stickers: []string{"10", "11"}}}, nil
+}
+func (f *fakeBackend) EmojiPacks(context.Context) ([]app.EmojiPack, error) {
+	return []app.EmojiPack{{ID: "p1", Name: "Pack", Emoji: []app.EmojiItem{{ID: "001", Text: "(smile)"}}}}, nil
 }
 func (f *fakeBackend) StickerImage(context.Context, string, string) ([]byte, string, error) {
 	return []byte("\x89PNG"), "image/png", nil
@@ -575,5 +580,22 @@ func TestMuteForwardPreview(t *testing.T) {
 	rec = do(s, http.MethodGet, "/api/chats/u1_x-y%3Az/reads", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "{}" {
 		t.Errorf("reads: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// The emoji picker's list, and LINE emoji sent with a text reach the backend.
+func TestEmojiPacksAndSendWithEmoji(t *testing.T) {
+	s, fb := newTestServer()
+	rec := do(s, http.MethodGet, "/api/emoji", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"text":"(smile)"`) {
+		t.Fatalf("emoji packs: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = postJSON(s, "/api/chats/u1/send", `{"text":"hi (smile)","emoji":[{"start":3,"end":10,"product":"p1","emoji":"001"}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("send: %d %s", rec.Code, rec.Body.String())
+	}
+	want := []app.InlineEmoji{{Start: 3, End: 10, Product: "p1", Emoji: "001"}}
+	if len(fb.sentEmoji) != 1 || len(fb.sentEmoji[0]) != 1 || fb.sentEmoji[0][0] != want[0] {
+		t.Errorf("emoji passed to the backend: %+v, want %+v", fb.sentEmoji, want)
 	}
 }

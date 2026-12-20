@@ -11,7 +11,7 @@
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
 #   GET  /ctl/log                counters + recorded POST bodies; /ctl/reset clears them
-import argparse, http.server, json, os, sys, threading, time, queue, secrets
+import argparse, base64, http.server, json, os, sys, threading, time, queue, secrets
 from urllib.parse import urlparse, parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +25,8 @@ log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0}
 lock = threading.Lock()
 subs = []  # list of queue.Queue
 T0 = 1766230000000
+# A 1x1 PNG, for LINE emoji pictures (/api/sticon/...).
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 def chats():
     if cfg["account"] == "A":
@@ -111,6 +113,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send({"url": q.get("url"), "domain": "example.com", "title": "T " + q.get("url", "")})
         if p == "/api/stickers": return self.send([{"id": "1" + cfg["account"], "name": "Pack of " + cfg["account"], "stickers": ["5"]}])
         if p == "/api/reactions": return self.send([])
+        if p == "/api/emoji":
+            return self.send([{"id": "p1", "name": "Smiles", "emoji": [{"id": "001", "text": "(smile)"}, {"id": "002", "text": "(emoji)"}]}])
+        if p.startswith("/api/sticon/"): return self.send(PNG, "image/png")
         if p == "/api/friends": return self.send([])
         if p == "/api/events":
             log["sse_connects"] += 1
@@ -141,7 +146,8 @@ class H(http.server.BaseHTTPRequestHandler):
             state["logged_in"] = False; return self.send(status())
         if p.endswith("/send"):
             return self.send({"id": "s%d" % len(log["posts"]), "chat": p.split("/")[3], "from": "me", "from_me": True,
-                              "sender_name": "You", "time": int(time.time() * 1000), "text": (b or {}).get("text", "")})
+                              "sender_name": "You", "time": int(time.time() * 1000), "text": (b or {}).get("text", ""),
+                              "emoji": (b or {}).get("emoji") or []})
         return self.send({"ok": True})
 
 class Server(http.server.ThreadingHTTPServer):

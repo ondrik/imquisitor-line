@@ -31,11 +31,14 @@ type stickerPack struct {
 	ids                   map[string]bool
 }
 
-type stickerPacks struct {
-	mu      sync.Mutex
-	packs   []*stickerPack
-	fetched time.Time
-	// fetching is closed when the running fetch ends.
+// ownedList caches a list fetched from the LINE shop (the user's sticker or
+// LINE emoji packs) for a while; concurrent callers share one fetch.
+type ownedList[T any] struct {
+	mu    sync.Mutex
+	items []T
+	// fetched is when items were fetched; fetching is closed when the
+	// running fetch ends.
+	fetched  time.Time
 	fetching chan struct{}
 }
 
@@ -43,6 +46,48 @@ const (
 	stickerPacksTTL    = 10 * time.Minute
 	maxStickersPerPack = 1000
 )
+
+// get returns the cached list, or fetches it when it is older than
+// stickerPacksTTL or refresh is set.
+func (s *ownedList[T]) get(ctx context.Context, refresh bool, fetch func(context.Context) ([]T, error)) ([]T, error) {
+	for {
+		s.mu.Lock()
+		if !refresh && s.items != nil && time.Since(s.fetched) < stickerPacksTTL {
+			items := s.items
+			s.mu.Unlock()
+			return items, nil
+		}
+		if pending := s.fetching; pending != nil {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-pending:
+			}
+			refresh = false
+			continue
+		}
+		s.fetching = make(chan struct{})
+		s.mu.Unlock()
+		break
+	}
+	items, err := fetch(ctx)
+	s.mu.Lock()
+	close(s.fetching)
+	s.fetching = nil
+	if err == nil {
+		s.items, s.fetched = items, time.Now()
+	}
+	s.mu.Unlock()
+	return items, err
+}
+
+// reset forgets the list (after logging out).
+func (s *ownedList[T]) reset() {
+	s.mu.Lock()
+	s.items = nil
+	s.mu.Unlock()
+}
 
 // StickerPacks lists the sticker packs the user owns (fetched from the LINE
 // shop, cached for a while).
@@ -59,51 +104,30 @@ func (a *App) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 }
 
 func (a *App) ownedStickerPacks(ctx context.Context, refresh bool) ([]*stickerPack, error) {
-	s := &a.stickers
-	for {
-		s.mu.Lock()
-		if !refresh && s.packs != nil && time.Since(s.fetched) < stickerPacksTTL {
-			packs := s.packs
-			s.mu.Unlock()
-			return packs, nil
-		}
-		if pending := s.fetching; pending != nil {
-			s.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-pending:
-			}
-			refresh = false
-			continue
-		}
-		s.fetching = make(chan struct{})
-		s.mu.Unlock()
-		break
-	}
-	packs, err := a.fetchStickerPacks(ctx)
-	s.mu.Lock()
-	close(s.fetching)
-	s.fetching = nil
-	if err == nil {
-		s.packs, s.fetched = packs, time.Now()
-	}
-	s.mu.Unlock()
-	return packs, err
+	return a.stickers.get(ctx, refresh, a.fetchStickerPacks)
 }
 
-func (a *App) fetchStickerPacks(ctx context.Context) ([]*stickerPack, error) {
+// shopRegion is the user's LINE shop region, which listing owned products needs.
+func (a *App) shopRegion(ctx context.Context) (string, error) {
 	profile, err := callResult(a, ctx, func(c *line.Client) (*line.Profile, error) {
 		return c.GetProfileContext(ctx)
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if profile == nil || profile.RegionCode == "" {
-		return nil, errors.New("your LINE profile has no shop region")
+		return "", errors.New("your LINE profile has no shop region")
+	}
+	return profile.RegionCode, nil
+}
+
+func (a *App) fetchStickerPacks(ctx context.Context) ([]*stickerPack, error) {
+	region, err := a.shopRegion(ctx)
+	if err != nil {
+		return nil, err
 	}
 	products, err := callResult(a, ctx, func(c *line.Client) ([]line.ShopProduct, error) {
-		return c.GetOwnedProducts(ctx, line.StickerShop, profile.RegionCode)
+		return c.GetOwnedProducts(ctx, line.StickerShop, region)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("could not list your sticker packs: %w", err)
@@ -117,18 +141,28 @@ func (a *App) fetchStickerPacks(ctx context.Context) ([]*stickerPack, error) {
 	return packs, nil
 }
 
+// productVersion is the version of an owned pack that hasn't expired, as the
+// connector's productVersion works it out.
+func productVersion(product line.ShopProduct, now time.Time) (string, error) {
+	expiry, err := product.ValidUntil.Int64()
+	if err != nil || (expiry != -1 && expiry <= now.UnixMilli()) {
+		return "", errors.New("pack has expired")
+	}
+	version := product.LatestVersion.String()
+	if n, err := strconv.ParseUint(version, 10, 32); err != nil || n == 0 {
+		return "", errors.New("invalid pack version")
+	}
+	return version, nil
+}
+
 // packFromProduct mirrors the connector's productVersion and productStickers.
 func packFromProduct(product line.ShopProduct, now time.Time) (*stickerPack, error) {
 	if !lineAssetID.MatchString(product.ID) {
 		return nil, errors.New("invalid sticker pack ID")
 	}
-	expiry, err := product.ValidUntil.Int64()
-	if err != nil || (expiry != -1 && expiry <= now.UnixMilli()) {
-		return nil, errors.New("sticker pack has expired")
-	}
-	version := product.LatestVersion.String()
-	if n, err := strconv.ParseUint(version, 10, 32); err != nil || n == 0 {
-		return nil, errors.New("invalid sticker pack version")
+	version, err := productVersion(product, now)
+	if err != nil {
+		return nil, err
 	}
 	summary := product.ProductTypeSummary.Sticker
 	if summary == nil || summary.ResourceType < 1 || summary.ResourceType > 6 {
