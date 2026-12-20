@@ -364,6 +364,13 @@ func (a *App) handleOperation(ctx context.Context, r *run, mgr *e2ee.Manager, op
 		r.bg.Go(func() { a.refreshChat(r.ctx, op.Param1) })
 	case opRejectChatInvitation:
 		a.dropChat(op.Param1)
+	case opCancelInvitation:
+		// Someone else's cancelled invitation doesn't change the chat list.
+		if op.Param3 != "" && op.Param3 == a.selfMid() {
+			a.dropChat(op.Param1)
+		}
+	case opDeleteSelfFromChat:
+		a.dropChat(op.Param1)
 	case opReadReceipt:
 		a.handleReadOp(op)
 	}
