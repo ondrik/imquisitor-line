@@ -202,7 +202,6 @@ func TestTrimmedCacheLeavesNoHistoryGap(t *testing.T) {
 // #4: logging in again to the same account (after "LINE ended this session",
 // which keeps the session file but drops the tokens) keeps the muted chats.
 func TestReloginKeepsMutedChats(t *testing.T) {
-	knownBug(t, 4)
 	installFakeLINE(t, &fakeLINE{handlers: map[string]func([]byte) any{
 		"getProfile": func([]byte) any { return line.Profile{Mid: "uSelf", DisplayName: "Me"} },
 	}})
