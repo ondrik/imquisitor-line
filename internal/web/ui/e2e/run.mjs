@@ -15,7 +15,6 @@ import {scenarios} from "./scenarios.mjs";
 
 // Scenario -> open issue it reproduces. Remove an entry when the bug is fixed.
 const KNOWN_BUGS = {
-  loadingread: 16,
 };
 const issueURL = (n) => `https://github.com/ondrik/imquisitor-line/issues/${n}`;
 const SCENARIO_TIMEOUT = 90_000;
