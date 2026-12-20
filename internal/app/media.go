@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,6 +134,21 @@ func (s *mediaStore) store(key string, c cachedMedia) {
 	s.cache[key] = c
 	s.order = append(s.order, key)
 	s.bytes += len(c.data)
+}
+
+// forget drops a message's media, e.g. after it was unsent.
+func (s *mediaStore) forget(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.refs, id)
+	s.refOrder = slices.DeleteFunc(s.refOrder, func(k string) bool { return k == id })
+	for _, key := range []string{id, id + "/preview"} {
+		if c, ok := s.cache[key]; ok {
+			s.bytes -= len(c.data)
+			delete(s.cache, key)
+			s.order = slices.DeleteFunc(s.order, func(k string) bool { return k == key })
+		}
+	}
 }
 
 func (s *mediaStore) reset() {

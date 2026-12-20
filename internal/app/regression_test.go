@@ -285,7 +285,6 @@ func TestLiveReadClearsUnread(t *testing.T) {
 // #8: an unsent last message leaves the chat-list preview and the unread
 // count.
 func TestUnsendUpdatesPreviewAndUnread(t *testing.T) {
-	knownBug(t, 8)
 	a := newLoggedInApp(t)
 	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}}
 	ctx := t.Context()
@@ -303,7 +302,6 @@ func TestUnsendUpdatesPreviewAndUnread(t *testing.T) {
 
 // #8: the media of an unsent message is no longer served.
 func TestUnsendDropsMedia(t *testing.T) {
-	knownBug(t, 8)
 	a := newLoggedInApp(t)
 	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}}
 	stk := line.Message{ID: "302", From: "u2", To: "uSelf", ContentType: contentSticker, CreatedTime: "3000",

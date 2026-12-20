@@ -38,7 +38,7 @@ func (a *App) Unsend(ctx context.Context, chatID, msgID string) error {
 	if err := a.call(ctx, func(c *line.Client) error { return c.UnsendMessage(seq, msgID) }); err != nil {
 		return fmt.Errorf("unsend failed: %w", err)
 	}
-	a.removeMessage(chatID, msgID)
+	a.removeMessage(chatID, msgID, false)
 	return nil
 }
 
