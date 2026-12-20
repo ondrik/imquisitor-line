@@ -69,11 +69,13 @@ type mediaRef struct {
 }
 
 type mediaStore struct {
-	mu    sync.Mutex
-	refs  map[string]*mediaRef
-	cache map[string]cachedMedia
-	order []string
-	bytes int
+	mu   sync.Mutex
+	refs map[string]*mediaRef
+	// refOrder lists the refs' IDs, oldest first, for evicting them.
+	refOrder []string
+	cache    map[string]cachedMedia
+	order    []string
+	bytes    int
 }
 
 type cachedMedia struct {
@@ -88,8 +90,14 @@ func newMediaStore() *mediaStore {
 func (s *mediaStore) put(ref *mediaRef) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.refs) >= maxMediaRefs {
-		clear(s.refs)
+	if _, ok := s.refs[ref.msgID]; !ok {
+		// Evict the oldest refs one at a time: the newest belong to the
+		// messages on screen.
+		for len(s.refs) >= maxMediaRefs && len(s.refOrder) > 0 {
+			delete(s.refs, s.refOrder[0])
+			s.refOrder = s.refOrder[1:]
+		}
+		s.refOrder = append(s.refOrder, ref.msgID)
 	}
 	s.refs[ref.msgID] = ref
 }
@@ -131,6 +139,7 @@ func (s *mediaStore) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.refs)
+	s.refOrder = nil
 	clear(s.cache)
 	s.order, s.bytes = nil, 0
 }
