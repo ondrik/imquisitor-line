@@ -614,7 +614,9 @@ async function selectChat(id) {
   try {
     const msgs = await api("/api/chats/" + encodeURIComponent(id) + "/messages");
     if (!openChat || openChat.id !== id) return;
-    messages = msgs;
+    // Keep live messages that arrived while the page was loading.
+    const got = new Set(msgs.map((m) => m.id));
+    messages = msgs.concat(messages.filter((m) => !got.has(m.id))).sort((a, b) => a.time - b.time);
     older.more = msgs.length > 0;
     renderMessages(true);
     const box = $("messages");

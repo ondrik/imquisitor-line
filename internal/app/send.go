@@ -166,9 +166,7 @@ func sentMessage(o *outgoing, msg, sent *line.Message, now int64) Message {
 func (a *App) recordSent(m Message) {
 	a.mu.Lock()
 	if chat := a.chats[m.ChatID]; chat != nil {
-		if chat.loaded && !containsMessage(chat.messages, m.ID) {
-			chat.messages = appendMessage(chat.messages, m)
-		}
+		chat.addLive(m)
 		chat.LastTime, chat.lastMsgID = max(chat.LastTime, m.Time), m.ID
 		chat.setPreview(m)
 	}

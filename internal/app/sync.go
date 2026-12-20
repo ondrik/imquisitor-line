@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"time"
 
@@ -378,9 +379,7 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 		a.chats[chatID] = chat
 	}
 	isNew := m.Time > chat.LastTime
-	if chat.loaded && !containsMessage(chat.messages, m.ID) {
-		chat.messages = appendMessage(chat.messages, m)
-	}
+	chat.addLive(m)
 	if isNew || chat.lastMsgID == "" {
 		chat.LastTime = max(chat.LastTime, m.Time)
 		chat.setPreview(m)
@@ -419,6 +418,7 @@ func (a *App) removeMessage(chatID, msgID string) {
 				break
 			}
 		}
+		chat.pending = slices.DeleteFunc(chat.pending, func(m Message) bool { return m.ID == msgID })
 	}
 	a.mu.Unlock()
 	a.hub.Publish(Event{Type: EventUnsend, Chat: chatID, ID: msgID})
@@ -464,6 +464,20 @@ func containsMessage(msgs []Message, id string) bool {
 		}
 	}
 	return false
+}
+
+// addLive adds a live message (received, or sent here) to the chat. If the
+// chat isn't loaded yet it goes to pending, so that a first load that is
+// fetching messages right now doesn't lose it.
+func (c *chatEntry) addLive(m Message) {
+	switch {
+	case c.loaded:
+		if !containsMessage(c.messages, m.ID) {
+			c.messages = appendMessage(c.messages, m)
+		}
+	case !containsMessage(c.pending, m.ID) && len(c.pending) < maxCachedMessages:
+		c.pending = append(c.pending, m)
+	}
 }
 
 // appendMessage inserts m in time order and caps the cache size.
