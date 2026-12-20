@@ -316,7 +316,6 @@ func TestUnsendDropsMedia(t *testing.T) {
 
 // #9: op 126 (invitation cancelled, Param3 = invitee) removes our invite card.
 func TestCancelledInvitationRemovesInvite(t *testing.T) {
-	knownBug(t, 9)
 	a := newLoggedInApp(t)
 	a.chats["c9"] = &chatEntry{Chat: Chat{ID: "c9", Name: "Party", Group: true, Invited: true}}
 	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: 126, Param1: "c9", Param2: "u2", Param3: "uSelf"})
@@ -337,7 +336,6 @@ func TestCancelledInvitationOfOtherKeepsGroup(t *testing.T) {
 // #9: op 127 (left the group on another device) removes the group and its
 // unread count.
 func TestGroupLeftOnOtherDeviceIsRemoved(t *testing.T) {
-	knownBug(t, 9)
 	a := newLoggedInApp(t)
 	a.unread.Reset(map[string]int{"c1": 3})
 	a.handleOperation(t.Context(), nil, nil, line.Operation{Type: 127, Param1: "c1"})

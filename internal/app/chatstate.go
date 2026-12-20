@@ -14,6 +14,8 @@ const (
 	opNotifiedInviteIntoChat = 124
 	opAcceptChatInvitation   = 129
 	opRejectChatInvitation   = 131
+	opCancelInvitation       = 126 // Param3: the invitee whose invitation was cancelled
+	opDeleteSelfFromChat     = 127 // the user left the group on another device
 	opReadReceipt            = 55
 )
 
