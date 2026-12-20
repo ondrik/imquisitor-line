@@ -197,6 +197,128 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // Suggestions while typing: "love" offers ❤️ in a strip above the draft
+  // (not over it); Tab adds the first one after the word, which stays, and it
+  // goes to "Recently used". Matching ignores case and accents ("Diky" finds
+  // "díky"). Escape hides the strip for that word; ↓ + Enter picks.
+  async suggestemoji(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("localStorage.clear(); selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("I love");
+      t.need(await p.ev(visible("suggest")), "typing \"love\" shows the suggestion strip");
+      const strip = await p.ev(`[...document.querySelectorAll("#suggest button")].map((b) => b.textContent)`);
+      t.expect(strip.includes("❤️") && strip.length <= 8, `the strip offers ❤️, at most 8 items (got ${JSON.stringify(strip)})`);
+      t.expect(await p.ev(`(() => { const s = document.getElementById("suggest").getBoundingClientRect(), x = document.getElementById("text").getBoundingClientRect(); return s.bottom <= x.top; })()`), "the strip is above the draft, not over it");
+      t.expect((await p.ev(`document.querySelectorAll("#suggest button.active").length`)) === 0, "nothing is highlighted at first");
+      await p.key("Tab", "Tab", 9);
+      t.expect((await p.ev("document.getElementById('text').value")) === "I love " + strip[0], `Tab adds the first emoji after the word (got ${JSON.stringify(await p.ev("document.getElementById('text').value"))})`);
+      t.expect((await p.ev("document.activeElement && document.activeElement.id")) === "text", "focus stays in the draft");
+      t.expect(!(await p.ev(visible("suggest"))), "the strip is hidden after picking");
+      t.expect((await p.ev("recentEmoji().map((x) => x.u).join('')")) === strip[0], "the picked emoji is in Recently used");
+      await p.type(" Diky");
+      t.expect((await p.ev(`[...document.querySelectorAll("#suggest button")].map((b) => b.textContent)`)).includes("🙏"), "\"Diky\" (no accent, capital) offers 🙏 for \"díky\"");
+      await p.key("Escape", "Escape", 27);
+      t.expect(!(await p.ev(visible("suggest"))), "Escape hides the strip");
+      await p.type("x");
+      t.expect(!(await p.ev(visible("suggest"))), "and it stays hidden while that word is typed");
+      await p.type(" cake");
+      t.need(await p.ev(visible("suggest")), "a new word shows the strip again");
+      await p.key("ArrowDown", "ArrowDown", 40);
+      await p.key("ArrowDown", "ArrowDown", 40);
+      t.expect((await p.ev(`[...document.querySelectorAll("#suggest button")].findIndex((b) => b.classList.contains("active"))`)) === 1, "↓ ↓ highlights the second emoji");
+      const second = await p.ev(`document.querySelectorAll("#suggest button")[1].textContent`);
+      await p.enter();
+      const v = await p.ev("document.getElementById('text').value");
+      t.expect(v.endsWith(" cake " + second), `Enter picks the highlighted emoji (got ${JSON.stringify(v)})`);
+      await sleep(300);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 0, `Enter on a highlighted suggestion does not send (got ${JSON.stringify(posts)})`);
+    } finally { await p.close(); }
+  },
+
+  // A suggested LINE emoji (its text matches the typed word) is added as its
+  // text and sent as a LINE emoji span, like one from the picker.
+  async suggestline(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("localStorage.clear(); selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("smile");
+      let ok = false;
+      for (let i = 0; i < 50 && !ok; i++) {
+        ok = await p.ev(`!!document.querySelector("#suggest button[title='(smile)'] img")`);
+        if (!ok) await sleep(100);
+      }
+      t.need(ok, "typing \"smile\" offers the LINE emoji (smile)");
+      const kinds = await p.ev(`[...document.querySelectorAll("#suggest button")].map((b) => b.querySelector("img") ? "L" : "U").join("")`);
+      t.expect(/^U+L+$/.test(kinds), `Unicode emoji come first, then LINE emoji (got ${kinds})`);
+      await p.ev(`document.querySelector("#suggest button[title='(smile)']").dispatchEvent(new MouseEvent("mousedown", {bubbles: true, cancelable: true})); 1`);
+      t.need((await p.ev("document.getElementById('text').value")) === "smile (smile)", `draft is "smile (smile)" (got ${JSON.stringify(await p.ev("document.getElementById('text').value"))})`);
+      t.expect((await p.ev("recentEmoji().map((x) => x.text || x.u).join(' ')")) === "(smile)", "the LINE emoji is in Recently used");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      const want = JSON.stringify([{start: 6, end: 13, product: "p1", emoji: "001"}]);
+      t.expect(posts.length === 1 && posts[0].body.text === "smile (smile)" && JSON.stringify(posts[0].body.emoji) === want,
+        `POST /api/chats/g1/send with emoji ${want} (got ${JSON.stringify(posts)})`);
+      t.expect(!(await p.ev(visible("suggest"))), "the strip is hidden after sending");
+    } finally { await p.close(); }
+  },
+
+  // With the strip shown but nothing highlighted, Enter sends as usual.
+  async suggestenter(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("localStorage.clear(); selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("so cool");
+      t.need(await p.ev(visible("suggest")), "the strip is shown for \"cool\"");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 1 && posts[0].body.text === "so cool", `Enter sends "so cool" (got ${JSON.stringify(posts)})`);
+      t.expect(!(await p.ev(visible("suggest"))), "the strip is hidden after sending");
+      t.expect((await p.ev("document.getElementById('text').value")) === "", "draft is cleared");
+    } finally { await p.close(); }
+  },
+
+  // No suggestions inside a mention, in the middle of a word, for one letter,
+  // after another chat is opened, or when they are turned off in the emoji panel.
+  async suggestnone(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("localStorage.clear(); selectChat('g1')");
+      const val = (v, caret) => p.ev(`(() => { const t = document.getElementById('text'); t.focus(); t.value = ${JSON.stringify(v)}; t.setSelectionRange(${caret ?? v.length}, ${caret ?? v.length}); t.dispatchEvent(new Event('input')); return 1; })()`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("@An");
+      await sleep(300);
+      t.expect(!(await p.ev(visible("suggest"))), "no emoji strip while typing the mention \"@An\"");
+      t.need(await p.ev(visible("mention-list")), "the mention list is shown instead");
+      await p.key("Escape", "Escape", 27);
+      await val("lovely day", 4);
+      t.expect(!(await p.ev(visible("suggest"))), "no strip with the caret in the middle of a word");
+      await val("a");
+      t.expect(!(await p.ev(visible("suggest"))), "no strip for a single letter");
+      await val("love");
+      t.need(await p.ev(visible("suggest")), "the strip is shown for \"love\"");
+      await p.ev("selectChat('u2')");
+      t.expect(!(await p.ev(visible("suggest"))), "opening another chat hides the strip");
+      await p.ev("document.getElementById('emoji-btn').click(); 1");
+      t.need(await p.ev("document.getElementById('suggest-on').checked"), "the emoji panel's \"Suggest emoji\" box is on by default");
+      await p.ev("document.getElementById('suggest-on').click(); 1");
+      t.expect((await p.ev("localStorage.getItem('imql-suggest')")) === "0", "turning it off is remembered");
+      await p.key("Escape", "Escape", 27);
+      await val("love");
+      t.expect(!(await p.ev(visible("suggest"))), "no strip when suggestions are off");
+    } finally { await p.close(); }
+  },
+
   // Control: a live message in the open, loaded chat is shown.
   async livemessage(t) {
     await reset(t);

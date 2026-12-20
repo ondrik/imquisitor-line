@@ -106,6 +106,14 @@ it too if you don't want them kept.
   emoji inside the text message (if you edit that text before sending, it
   goes as plain text). LINE emoji inside received text messages are shown as
   pictures.
+- Emoji suggestions while typing: after a word of two or more letters (e.g.
+  "love", "thanks", "díky"), a strip above the composer offers matching
+  emoji, ordinary ones by keyword first, then your LINE emoji whose text
+  matches. Click one, or press Tab (the first or the highlighted one), or ↑/↓
+  and Enter; Escape hides the strip, and Enter still sends when nothing is
+  highlighted. The emoji is added after the word, which stays (as in the
+  LINE app). Turn suggestions off with the checkbox at the bottom of the
+  emoji picker.
 - Links get a preview (title, description and picture) from LINE's page
   info service, as in the LINE apps.
 - Group invitations show in the chat list with Join and Decline.
