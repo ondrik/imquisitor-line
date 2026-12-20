@@ -255,7 +255,6 @@ func TestMediaRefsKeepRecentAfterLimit(t *testing.T) {
 // #7: resuming a saved revision replays "msg A, read on the phone, msg B" on
 // top of counts loaded from the message boxes (B unread); B stays unread.
 func TestReplayedReadKeepsLaterUnread(t *testing.T) {
-	knownBug(t, 7)
 	a := newLoggedInApp(t)
 	// What loadChats builds from the boxes: last message 201 @2000, 1 unread.
 	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 2000}, lastMsgID: "201"}
