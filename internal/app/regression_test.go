@@ -230,7 +230,6 @@ func TestReloginKeepsMutedChats(t *testing.T) {
 // #5: registering media refs past maxMediaRefs must not drop the most recent
 // ones, whose messages are on screen.
 func TestMediaRefsKeepRecentAfterLimit(t *testing.T) {
-	knownBug(t, 5)
 	a := newReactionTestApp(t)
 	sticker := func(id string) *line.Message {
 		return &line.Message{ID: id, ContentType: contentSticker, ContentMetadata: map[string]string{"STKID": "123"}}
