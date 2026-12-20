@@ -95,6 +95,7 @@ There are no binaries; Homebrew builds from the tag.
 | `internal/app/send.go`, `sendfile.go` | Sending text (E2EE or plain), replies, mentions; pictures and files (E2EE/plain media flows, ZIP fallback) |
 | `internal/app/media.go` | Media references, download/decrypt, in-memory cache (200 MB) |
 | `internal/app/mentions.go`, `reactions.go`, `stickers.go`, `emoji.go`, `rich.go` | Mentions; reactions (incl. LINE emoji table from the connector); sticker packs and sending; owned LINE emoji packs and LINE emoji in sent text (REPLACE/STICON_OWNERSHIP); inline emoji, locations, contacts, posts |
+| `internal/app/stickersuggest.go` | Experimental sticker suggestions for a typed word (`/api/stickers/suggest`): only per-sticker keywords from packs' productInfo.meta, as LINE's suggestion dictionaries are undocumented; the comment at the top has the findings |
 | `internal/app/chatstate.go` | Muting, group invitations, read receipts |
 | `internal/app/actions.go` | Unsend, friends, find by LINE ID, open chat, forward, link previews |
 | `internal/app/unread.go` | Unread counts and the page title |

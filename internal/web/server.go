@@ -45,6 +45,7 @@ type Backend interface {
 	React(ctx context.Context, chatID, msgID string, choice app.ReactionChoice) error
 	Sticon(ctx context.Context, product, emoji string) ([]byte, string, error)
 	StickerPacks(ctx context.Context) ([]app.StickerPack, error)
+	SuggestStickers(ctx context.Context, q string) app.StickerSuggestions
 	EmojiPacks(ctx context.Context) ([]app.EmojiPack, error)
 	StickerImage(ctx context.Context, packID, stickerID string) ([]byte, string, error)
 	SendSticker(ctx context.Context, chatID, packID, stickerID, replyTo string) (*app.Message, error)
@@ -109,6 +110,7 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("POST /api/chats/{id}/sticker", s.handleSendSticker)
 	s.mux.HandleFunc("GET /api/reactions", s.handleReactionOptions)
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("GET /api/stickers/suggest", s.handleSuggestStickers)
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmojiPacks)
 	s.mux.HandleFunc("GET /api/sticon/{product}/{emoji}", s.handleSticon)
 	s.mux.HandleFunc("GET /api/sticker/{pack}/{sticker}", s.handleStickerImage)
@@ -397,6 +399,12 @@ func (s *Server) handleStickerPacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, packs)
+}
+
+// handleSuggestStickers serves the owned stickers matching ?q=word
+// (experimental); it never fails, an empty list is the answer to any problem.
+func (s *Server) handleSuggestStickers(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.backend.SuggestStickers(r.Context(), r.URL.Query().Get("q")))
 }
 
 func (s *Server) handleEmojiPacks(w http.ResponseWriter, r *http.Request) {

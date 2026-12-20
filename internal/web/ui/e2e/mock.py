@@ -6,7 +6,8 @@
 # Usage: python3 mock.py [--port N] [--html FILE]      (port 0 = pick a free one)
 # Control endpoints:
 #   GET  /ctl/config?key=val...  msgdelay, readsdelay (ms), nmsgs, links (0/1), account (A/B),
-#                                mutedline (0/1: g1 is muted in the LINE app)
+#                                mutedline (0/1: g1 is muted in the LINE app),
+#                                stickersuggest (0/1: /api/stickers/suggest has keywords; "hap..." -> sticker 1A/5)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
@@ -19,9 +20,9 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
-cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0}
+cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0, "stickersuggest": 1}
 state = {"logged_in": True}
-log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0}
+log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0, "suggest": []}
 lock = threading.Lock()
 subs = []  # list of queue.Queue
 T0 = 1766230000000
@@ -94,7 +95,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send({"dropped": len(subs)})
         if p == "/ctl/log": return self.send(log)
         if p == "/ctl/reset":
-            log.update(preview=0, messages=0, reads=0, posts=[]); return self.send(log)
+            log.update(preview=0, messages=0, reads=0, posts=[], suggest=[]); return self.send(log)
         if p == "/api/state": return self.send(status())
         if not state["logged_in"] and p not in ("/api/events",):
             return self.send({"error": "not logged in"}, code=409)
@@ -111,6 +112,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/preview":
             log["preview"] += 1
             return self.send({"url": q.get("url"), "domain": "example.com", "title": "T " + q.get("url", "")})
+        if p == "/api/stickers/suggest":
+            word = q.get("q", ""); log["suggest"].append(word)
+            if not cfg["stickersuggest"]: return self.send({"available": False, "stickers": []})
+            hit = word.lower().startswith("hap")
+            return self.send({"available": True, "stickers": [{"pack": "1" + cfg["account"], "sticker": "5"}] if hit else []})
+        if p.startswith("/api/sticker/"): return self.send(PNG, "image/png")
         if p == "/api/stickers": return self.send([{"id": "1" + cfg["account"], "name": "Pack of " + cfg["account"], "stickers": ["5"]}])
         if p == "/api/reactions": return self.send([])
         if p == "/api/emoji":
@@ -148,6 +155,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send({"id": "s%d" % len(log["posts"]), "chat": p.split("/")[3], "from": "me", "from_me": True,
                               "sender_name": "You", "time": int(time.time() * 1000), "text": (b or {}).get("text", ""),
                               "emoji": (b or {}).get("emoji") or []})
+        if p.endswith("/sticker"):
+            return self.send({"id": "s%d" % len(log["posts"]), "chat": p.split("/")[3], "from": "me", "from_me": True,
+                              "sender_name": "You", "time": int(time.time() * 1000), "text": "[Sticker]", "placeholder": True})
         return self.send({"ok": True})
 
 class Server(http.server.ThreadingHTTPServer):
