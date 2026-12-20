@@ -188,7 +188,13 @@ func (a *App) recordSent(m Message) {
 //
 // mentions are "@Name" ranges in text (UTF-16 offsets), sent as LINE's
 // MENTION metadata so the mentioned people get notified.
-func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions []Mention) (*Message, error) {
+//
+// emoji are LINE emoji from the user's packs, each standing for a range of
+// text (UTF-16 offsets, usually its "(alt)" text). They are sent as the
+// connector's sticon_send.go sends them: REPLACE (sticon resources) in the
+// encrypted payload, or in the metadata of a plain message, and
+// STICON_OWNERSHIP (the packs) in the metadata.
+func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions []Mention, emoji []InlineEmoji) (*Message, error) {
 	if replyTo != "" && !validMessageID(replyTo) {
 		return nil, errors.New("invalid reply target")
 	}
@@ -203,6 +209,22 @@ func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions [
 	if err != nil {
 		return nil, err
 	}
+	spans, err := checkEmojiSpans(text, emoji, mentions)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	known := a.chats[chatID] != nil
+	a.mu.Unlock()
+	if !known {
+		return nil, errUnknownChat
+	}
+	replace, ownership, err := sticonMetadata(spans, func(product, id string) (*emojiPack, error) {
+		return a.findEmoji(ctx, product, id)
+	})
+	if err != nil {
+		return nil, err
+	}
 	o, err := a.prepareOutgoing(ctx, chatID)
 	if err != nil {
 		return nil, err
@@ -212,11 +234,17 @@ func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions [
 	if mentionMeta != "" {
 		msg.ContentMetadata["MENTION"] = mentionMeta
 	}
+	if ownership != "" {
+		msg.ContentMetadata["STICON_OWNERSHIP"] = ownership
+	}
 	var payload []byte
 	if o.plain {
 		msg.Text = text
+		if replace != nil {
+			msg.ContentMetadata["REPLACE"] = string(replace)
+		}
 	} else {
-		if payload, err = json.Marshal(map[string]string{"text": text}); err != nil {
+		if payload, err = textPayload(text, replace); err != nil {
 			return nil, err
 		}
 		chunks, err := o.encrypt(contentText, payload)
@@ -237,6 +265,9 @@ func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions [
 		replyTo = ""
 		sent, err = a.deliver(ctx, o, msg, payload)
 	}
+	if err != nil && len(spans) > 0 && line.IsSticonNotOwned(err) {
+		return nil, errors.New("LINE says you don't own one of these LINE emoji, so the message wasn't sent")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("send failed: %w", err)
 	}
@@ -246,8 +277,19 @@ func (a *App) Send(ctx context.Context, chatID, text, replyTo string, mentions [
 	if mentionMeta != "" {
 		m.Mentions = parseMentions(msg.ContentMetadata, utf16Len(text))
 	}
+	m.Emoji = spans
 	a.recordSent(m)
 	return &m, nil
+}
+
+// textPayload is the E2EE payload of a text message: {"text":…}, with the
+// LINE emoji (REPLACE) inside it, as the connector sends it.
+func textPayload(text string, replace json.RawMessage) ([]byte, error) {
+	body := map[string]any{"text": text}
+	if replace != nil {
+		body["REPLACE"] = replace
+	}
+	return json.Marshal(body)
 }
 
 // MarkRead tells LINE the chat was read up to its latest message.

@@ -93,6 +93,110 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // The emoji panel: opens from the composer, inserts a Unicode emoji at the
+  // caret and puts focus back in the draft; Escape and a click outside close it.
+  async emojipanel(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("localStorage.clear(); selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("hi  there");
+      await p.ev("document.getElementById('text').setSelectionRange(3, 3); 1");
+      await p.ev("document.getElementById('emoji-btn').click(); 1");
+      t.need(await p.ev(visible("emoji-panel")), "the emoji panel opens");
+      t.expect((await p.ev("document.getElementById('emoji-btn').getAttribute('aria-expanded')")) === "true", "the button says the panel is open");
+      t.need(await p.ev(`!!document.querySelector("#emoji-panel .sp-tabs button[title='Smileys']")`), "there is a Smileys tab");
+      await p.ev(`document.querySelector("#emoji-panel .sp-tabs button[title='Smileys']").click(); 1`);
+      t.expect(await p.ev(visible("emoji-panel")), "choosing a tab keeps the panel open");
+      t.need((await p.ev(`document.querySelector("#emoji-panel .ep-grid button").textContent`)) === "😀", "the Smileys tab starts with 😀");
+      await p.ev(`(() => { const b = document.querySelector("#emoji-panel .ep-grid button"); b.focus(); b.click(); return 1; })()`);
+      t.expect((await p.ev("document.getElementById('text').value")) === "hi 😀 there", `the emoji is inserted at the caret (got ${JSON.stringify(await p.ev("document.getElementById('text').value"))})`);
+      t.expect((await p.ev("document.activeElement && document.activeElement.id")) === "text", "focus is back in the draft");
+      t.expect((await p.ev("document.getElementById('text').selectionStart")) === 5, "the caret is after the emoji");
+      await p.key("Escape", "Escape", 27);
+      t.expect(!(await p.ev(visible("emoji-panel"))), "Escape closes the panel");
+      t.expect((await p.ev("document.getElementById('emoji-btn').getAttribute('aria-expanded')")) === "false", "the button says the panel is closed");
+      await p.ev("document.getElementById('emoji-btn').click(); 1");
+      t.expect((await p.ev(`(document.querySelector("#emoji-panel .sp-tabs button.active") || {}).title`)) === "Smileys", "reopened, it shows the last tab");
+      await p.ev(`document.querySelector("#emoji-panel .sp-tabs button[title='Recently used']").click(); 1`);
+      t.expect((await p.ev(`[...document.querySelectorAll("#emoji-panel .ep-grid button")].map((b) => b.textContent).join("")`)) === "😀", "the Recently used tab has 😀");
+      await p.ev("document.getElementById('messages').click(); 1");
+      t.expect(!(await p.ev(visible("emoji-panel"))), "a click outside closes the panel");
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 0, "nothing was sent");
+    } finally { await p.close(); }
+  },
+
+  // A LINE emoji picked in the panel is sent as an emoji span over its text
+  // (UTF-16 offsets) and shown as a picture in the sent message.
+  async lineemojisend(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("čau 😀 ");
+      await p.ev("document.getElementById('emoji-btn').click(); 1");
+      await p.ev(`document.querySelector("#emoji-panel .sp-tabs button[title='LINE emoji']").click(); 1`);
+      let ok = false;
+      for (let i = 0; i < 50 && !ok; i++) {
+        ok = await p.ev(`!!document.querySelector("#emoji-panel .ep-grid button[title='(smile)']")`);
+        if (!ok) await sleep(100);
+      }
+      t.need(ok, "the LINE emoji tab lists the user's LINE emoji");
+      t.expect((await p.ev(`(document.querySelector("#emoji-panel .ep-head") || {}).textContent`)) === "Smiles", "under the pack's name");
+      await p.ev(`document.querySelector("#emoji-panel .ep-grid button[title='(smile)']").click(); 1`);
+      await p.type(" ok");
+      t.need((await p.ev("document.getElementById('text').value")) === "čau 😀 (smile) ok", `draft is "čau 😀 (smile) ok" (got ${JSON.stringify(await p.ev("document.getElementById('text').value"))})`);
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      const want = JSON.stringify([{start: 7, end: 14, product: "p1", emoji: "001"}]);
+      t.expect(posts.length === 1 && posts[0].path === "/api/chats/g1/send" && posts[0].body.text === "čau 😀 (smile) ok" &&
+        JSON.stringify(posts[0].body.emoji) === want, `POST /api/chats/g1/send with emoji ${want} (got ${JSON.stringify(posts)})`);
+      t.expect(await p.ev(`!!document.querySelector("#messages img.inline-emoji[alt='(smile)']")`), "the sent message shows the LINE emoji as a picture");
+      t.expect((await p.ev("pendingEmoji.length")) === 0, "the picked emoji are forgotten after sending");
+    } finally { await p.close(); }
+  },
+
+  // A LINE emoji whose text was edited, or a draft cleared and retyped, is
+  // sent as plain text.
+  async lineemojibroken(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      const pick = async () => {
+        await p.ev("document.getElementById('emoji-btn').click(); 1");
+        await p.ev(`document.querySelector("#emoji-panel .sp-tabs button[title='LINE emoji']").click(); 1`);
+        for (let i = 0; i < 50; i++) {
+          if (await p.ev(`!!document.querySelector("#emoji-panel .ep-grid button[title='(smile)']")`)) break;
+          await sleep(100);
+        }
+        await p.ev(`document.querySelector("#emoji-panel .ep-grid button[title='(smile)']").click(); 1`);
+        await p.key("Escape", "Escape", 27);
+      };
+      const edit = (js) => p.ev(`(() => { const t = document.getElementById('text'); ${js}; t.dispatchEvent(new Event('input')); return t.value; })()`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("a ");
+      await pick();
+      t.need((await p.ev("document.getElementById('text').value")) === "a (smile)", "the LINE emoji's text is in the draft");
+      await edit("t.value = t.value.slice(0, -1)");   // delete the ")"
+      await p.enter();
+      await sleep(500);
+      let posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 1 && posts[0].body.text === "a (smile" && !("emoji" in posts[0].body), `a broken emoji text is sent as text, without emoji (got ${JSON.stringify(posts)})`);
+      await pick();
+      await edit("t.value = ''");
+      await edit("t.value = 'b (smile)'");
+      await p.enter();
+      await sleep(500);
+      posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 2 && posts[1].body.text === "b (smile)" && !("emoji" in posts[1].body), `after clearing the draft, typed "(smile)" is just text (got ${JSON.stringify(posts.slice(1))})`);
+    } finally { await p.close(); }
+  },
+
   // Control: a live message in the open, loaded chat is shown.
   async livemessage(t) {
     await reset(t);

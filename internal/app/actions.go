@@ -161,11 +161,11 @@ func (a *App) Forward(ctx context.Context, fromChat, msgID, toChat string) (*Mes
 		l := src.Location
 		text := strings.TrimSpace(l.Title + "\n" + l.Address)
 		text = strings.TrimSpace(text + "\n" + mapsURL(l))
-		return a.Send(ctx, toChat, text, "", nil)
+		return a.Send(ctx, toChat, text, "", nil, nil)
 	case src.Call != nil || src.Post != nil || src.Contact != nil || src.Placeholder:
 		return nil, errors.New("this kind of message can't be forwarded")
 	}
-	return a.Send(ctx, toChat, src.Text, "", nil)
+	return a.Send(ctx, toChat, src.Text, "", nil, nil)
 }
 
 func mapsURL(l *LocationInfo) string {

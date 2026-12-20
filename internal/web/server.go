@@ -38,13 +38,14 @@ type Backend interface {
 	Chats() []app.Chat
 	Messages(ctx context.Context, chatID string) ([]app.Message, error)
 	OlderMessages(ctx context.Context, chatID string) ([]app.Message, bool, error)
-	Send(ctx context.Context, chatID, text, replyTo string, mentions []app.Mention) (*app.Message, error)
+	Send(ctx context.Context, chatID, text, replyTo string, mentions []app.Mention, emoji []app.InlineEmoji) (*app.Message, error)
 	Members(ctx context.Context, chatID string) ([]app.Member, error)
 	SendFile(ctx context.Context, chatID, name string, data []byte) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
 	React(ctx context.Context, chatID, msgID string, choice app.ReactionChoice) error
 	Sticon(ctx context.Context, product, emoji string) ([]byte, string, error)
 	StickerPacks(ctx context.Context) ([]app.StickerPack, error)
+	EmojiPacks(ctx context.Context) ([]app.EmojiPack, error)
 	StickerImage(ctx context.Context, packID, stickerID string) ([]byte, string, error)
 	SendSticker(ctx context.Context, chatID, packID, stickerID, replyTo string) (*app.Message, error)
 	SetMuted(chatID string, muted bool) error
@@ -108,6 +109,7 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("POST /api/chats/{id}/sticker", s.handleSendSticker)
 	s.mux.HandleFunc("GET /api/reactions", s.handleReactionOptions)
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("GET /api/emoji", s.handleEmojiPacks)
 	s.mux.HandleFunc("GET /api/sticon/{product}/{emoji}", s.handleSticon)
 	s.mux.HandleFunc("GET /api/sticker/{pack}/{sticker}", s.handleStickerImage)
 	s.mux.HandleFunc("POST /api/chats/{id}/mute", s.handleMute)
@@ -328,14 +330,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text     string        `json:"text"`
-		ReplyTo  string        `json:"reply_to"`
-		Mentions []app.Mention `json:"mentions"`
+		Text     string            `json:"text"`
+		ReplyTo  string            `json:"reply_to"`
+		Mentions []app.Mention     `json:"mentions"`
+		Emoji    []app.InlineEmoji `json:"emoji"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	msg, err := s.backend.Send(r.Context(), id, body.Text, body.ReplyTo, body.Mentions)
+	msg, err := s.backend.Send(r.Context(), id, body.Text, body.ReplyTo, body.Mentions, body.Emoji)
 	if err != nil {
 		s.apiError(w, err)
 		return
@@ -389,6 +392,15 @@ func (s *Server) handleReactionOptions(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleStickerPacks(w http.ResponseWriter, r *http.Request) {
 	packs, err := s.backend.StickerPacks(r.Context())
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, packs)
+}
+
+func (s *Server) handleEmojiPacks(w http.ResponseWriter, r *http.Request) {
+	packs, err := s.backend.EmojiPacks(r.Context())
 	if err != nil {
 		s.apiError(w, err)
 		return

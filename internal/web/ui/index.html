@@ -208,9 +208,9 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
   margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 #react-pop .more img { width: 26px; height: 26px; display: block; }
 #react-pop .hint { font-size: 12px; color: var(--fg2); padding: 6px; }
-#sticker-panel { margin: 0 12px 4px; height: 268px; display: flex; flex-direction: column; background: var(--bg);
+#sticker-panel, #emoji-panel { margin: 0 12px 4px; height: 268px; display: flex; flex-direction: column; background: var(--bg);
   border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-#sticker-panel.hidden { display: none; }
+#sticker-panel.hidden, #emoji-panel.hidden { display: none; }
 .sp-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px; border-bottom: 1px solid var(--line); flex: none; }
 .sp-tabs button { flex: none; padding: 3px; background: transparent; border-radius: 7px; line-height: 0; color: var(--fg2); }
 .sp-tabs button.active { background: var(--bg3); }
@@ -222,9 +222,19 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .sp-grid button:hover { background: var(--bg3); }
 .sp-grid img { width: 100%; height: 100%; object-fit: contain; }
 .sp-msg { padding: 14px; color: var(--fg2); font-size: 13px; }
-#sticker-btn { background: transparent; color: var(--fg2); padding: 6px 8px; display: flex; align-items: center; }
-#sticker-btn:hover, #sticker-btn.active { color: var(--fg); background: var(--bg3); }
-#sticker-btn svg { width: 20px; height: 20px; }
+#sticker-btn, #emoji-btn { background: transparent; color: var(--fg2); padding: 6px 8px; display: flex; align-items: center; }
+#sticker-btn:hover, #sticker-btn.active, #emoji-btn:hover, #emoji-btn.active { color: var(--fg); background: var(--bg3); }
+#sticker-btn svg, #emoji-btn svg { width: 20px; height: 20px; }
+#emoji-panel .sp-tabs .line { font-size: 10px; font-weight: 600; color: var(--fg2); }
+.ep-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  grid-auto-rows: 36px; gap: 2px; padding: 6px; align-content: start; }
+.ep-grid button { background: transparent; padding: 0; border-radius: 7px; font-size: 22px; line-height: 1;
+  display: flex; align-items: center; justify-content: center; }
+.ep-grid button:hover, .ep-grid button:focus-visible { background: var(--bg3); }
+.ep-grid img { width: 28px; height: 28px; object-fit: contain; }
+.ep-grid .ep-head { grid-column: 1 / -1; align-self: end; font-size: 12px; color: var(--fg2); padding: 4px 2px 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-grid .sp-msg { grid-column: 1 / -1; }
 .chat .muted-icon { color: var(--fg2); font-size: 11px; flex: none; }
 .badge.invite { background: var(--bg3); color: var(--fg); }
 #conv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -339,9 +349,11 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
       </div>
       <div id="mention-list" class="hidden" role="listbox"></div>
       <div id="sticker-panel" class="hidden"><div class="sp-tabs" role="tablist"></div><div class="sp-grid"></div></div>
+      <div id="emoji-panel" class="hidden" role="dialog" aria-label="Emoji"><div class="sp-tabs" role="tablist" aria-label="Emoji categories"></div><div class="ep-grid" role="tabpanel"></div></div>
       <form id="composer" class="hidden">
         <button type="button" id="attach" title="Send files or pictures" aria-label="Send files or pictures"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
         <button type="button" id="sticker-btn" title="Send a sticker" aria-label="Send a sticker" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c.8 0 1.5.1 2.2.3"/><path d="M15 3.3V7a2 2 0 0 0 2 2h3.7"/><path d="M14.2 3.3 20.7 9.8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></svg></button>
+        <button type="button" id="emoji-btn" title="Insert an emoji" aria-label="Insert an emoji" aria-expanded="false" aria-controls="emoji-panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.2 1.8 3.5 1.8 3.5-1.8 3.5-1.8"/><path d="M9 9.5h.01M15 9.5h.01"/></svg></button>
         <input type="file" id="file-input" multiple class="hidden">
         <textarea id="text" rows="1" placeholder="Message"></textarea>
         <button type="submit" id="send">Send</button>
@@ -488,12 +500,12 @@ function setTitle(title) { if (title && document.title !== title) document.title
 function resetSession() {
   openChat = null; messages = []; reads = {}; loadingMessages = false;
   older = {more: false, loading: false};
-  clearReply(); pendingMentions = []; closeMentionPick();
+  clearReply(); pendingMentions = []; pendingEmoji = []; closeMentionPick();
   $("conv-header").classList.add("hidden");
   $("composer").classList.add("hidden");
-  toggleStickers(false);
+  toggleStickers(false); toggleEmoji(false);
   $("messages").replaceChildren(el("div", "empty", "Select a chat"));
-  stickerPacks = null; reactionOpts = null;
+  stickerPacks = null; reactionOpts = null; lineEmojiPacks = null;
   membersCache.clear(); senderAvatars.clear(); linkPreviews.clear();
   for (const w of mediaEls.values()) {
     const v = w.querySelector && w.querySelector("[src^='blob:']");
@@ -624,6 +636,7 @@ async function selectChat(id) {
   $("send-error").classList.add("hidden");
   clearReply();
   pendingMentions = [];
+  pendingEmoji = [];
   closeMentionPick();
   renderUploads();
   $("conv-name").textContent = chat.name;
@@ -635,7 +648,7 @@ async function selectChat(id) {
   if (chat.invited) {
     loadingMessages = false;
     $("composer").classList.add("hidden");
-    toggleStickers(false);
+    toggleStickers(false); toggleEmoji(false);
     $("messages").replaceChildren(inviteCard(chat));
     return;
   }
@@ -1457,6 +1470,7 @@ function stickerSrc(pack, sticker) {
 function toggleStickers(show) {
   const panel = $("sticker-panel");
   show = show === undefined ? panel.classList.contains("hidden") : show;
+  if (show) toggleEmoji(false);
   panel.classList.toggle("hidden", !show);
   $("sticker-btn").classList.toggle("active", show);
   $("sticker-btn").setAttribute("aria-expanded", String(show));
@@ -1540,6 +1554,166 @@ async function sendSticker(pack, sticker) {
   }
 }
 $("sticker-btn").onclick = () => toggleStickers();
+
+// Emoji: a panel above the composer. A Unicode emoji is inserted as text. A
+// LINE emoji is inserted as its text, e.g. "(smile)", and remembered; when
+// sending, those texts still in the draft go as LINE emoji (emojiIn).
+const EMOJI_SETS = [
+  {id: "smileys", icon: "😀", name: "Smileys", list: "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖"},
+  {id: "people", icon: "👋", name: "People and gestures", list: "👋 🤚 🖐️ ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💪 👀 👁️ 👄 🧠 👶 🧒 👦 👧 🧑 👨 👩 🧓 👴 👵 🙋 🙇 🤦 🤷 💁 🙆 🙅 🏃 💃 🕺 👯 🧘 👪"},
+  {id: "symbols", icon: "❤️", name: "Hearts and symbols", list: "❤️ 🧡 💛 💚 💙 💜 🤎 🖤 🤍 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💋 💯 💢 💥 💫 💦 💨 💤 💬 💭 ✨ ⭐ 🌟 🔥 ⚡ ☀️ 🌈 ✅ ❌ ❗ ❓ ‼️ ⁉️ ⚠️ 🚫 ⭕ 🆗 🆒 🆕 🆙 ➕ ➖ ✔️ ☑️ 🔴 🟢 🔵 ⚪ ⚫ 🎵 🎶"},
+  {id: "nature", icon: "🐶", name: "Animals and food", list: "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🐤 🦆 🦉 🐴 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🐙 🐬 🐳 🐟 🌸 🌹 🌻 🌷 🌱 🌲 🍀 🍁 🍎 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🥝 🍅 🥑 🍞 🧀 🍔 🍟 🍕 🌭 🍣 🍜 🍙 🍰 🎂 🍩 🍪 🍫 🍦 ☕ 🍵 🍺 🍷 🥂"},
+  {id: "objects", icon: "🎉", name: "Objects and activities", list: "🎉 🎊 🎁 🎈 🎄 🎃 🏆 🥇 ⚽ 🏀 🎾 🏐 🎮 🎲 🎯 🎸 🎤 🎧 🎬 📷 📱 💻 ⌚ 💡 📚 ✏️ 📝 📌 📎 ✂️ 🔑 🔒 💰 💳 📦 📅 ⏰ ⌛ 🚗 🚕 🚌 🚆 ✈️ 🚀 🚲 🏠 🏢 🏥 🏫 ⛰️ 🏖️ 🌍 🌙 ☔ ❄️ ⛄ 🌊"},
+];
+const MAX_SENT_EMOJI = 100;     // as the helper allows
+let emojiTab = null;
+let lineEmojiPacks = null;      // Promise of [{id, name, emoji: [{id, text}]}], fetched when the LINE tab is first opened
+let pendingEmoji = [];          // [{text, product, emoji}] LINE emoji inserted into the draft
+const RECENT_EMOJI_KEY = "imql-recent-emoji";
+function recentEmoji() {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_EMOJI_KEY) || "[]")
+      .filter((x) => x && (typeof x.u === "string" || (x.product && x.emoji && typeof x.text === "string")));
+  } catch (e) { return []; }
+}
+function rememberEmoji(item) {
+  const same = (x) => item.u ? x.u === item.u : x.product === item.product && x.emoji === item.emoji;
+  const list = [item, ...recentEmoji().filter((x) => !same(x))].slice(0, 32);
+  try { localStorage.setItem(RECENT_EMOJI_KEY, JSON.stringify(list)); } catch (e) { /* ignore */ }
+}
+
+function emojiPanelOpen() { return !$("emoji-panel").classList.contains("hidden"); }
+function toggleEmoji(show) {
+  const panel = $("emoji-panel");
+  show = show === undefined ? !emojiPanelOpen() : show;
+  if (show) toggleStickers(false);
+  panel.classList.toggle("hidden", !show);
+  $("emoji-btn").classList.toggle("active", show);
+  $("emoji-btn").setAttribute("aria-expanded", String(show));
+  if (show) renderEmojiPanel();
+}
+
+// Inserts text at the caret (replacing the selection) and puts focus back.
+function insertIntoDraft(str) {
+  const input = $("text");
+  const start = input.selectionStart, end = input.selectionEnd;
+  input.value = input.value.slice(0, start) + str + input.value.slice(end);
+  input.setSelectionRange(start + str.length, start + str.length);
+  autosize();
+  input.focus();
+}
+
+function insertEmoji(item) {
+  if (item.u) {
+    insertIntoDraft(item.u);
+  } else {
+    insertIntoDraft(item.text);
+    pendingEmoji.push({text: item.text, product: item.product, emoji: item.emoji});
+  }
+  rememberEmoji(item);
+}
+
+function emojiButton(item) {
+  const b = el("button");
+  b.type = "button";
+  if (item.u) {
+    b.textContent = item.u;
+    b.title = item.u;
+    b.setAttribute("aria-label", item.u);
+  } else {
+    b.title = item.text;
+    b.setAttribute("aria-label", "LINE emoji " + item.text);
+    const img = new Image();
+    img.alt = item.text;
+    img.loading = "lazy";
+    img.src = sticonSrc(item);
+    img.onerror = () => b.remove();
+    b.append(img);
+  }
+  b.onclick = () => insertEmoji(item);
+  return b;
+}
+
+async function renderEmojiPanel() {
+  const tabs = document.querySelector("#emoji-panel .sp-tabs"), grid = document.querySelector("#emoji-panel .ep-grid");
+  const recent = recentEmoji();
+  if (!emojiTab) emojiTab = recent.length ? "recent" : EMOJI_SETS[0].id;
+  tabs.replaceChildren();
+  const tab = (id, title, icon) => {
+    const b = el("button", id === emojiTab ? "active" : "");
+    b.type = "button";
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(id === emojiTab));
+    b.append(icon);
+    b.onclick = () => { emojiTab = id; renderEmojiPanel(); };
+    tabs.append(b);
+  };
+  tab("recent", "Recently used", el("span", "recent", "🕘"));
+  for (const set of EMOJI_SETS) tab(set.id, set.name, el("span", "recent", set.icon));
+  tab("line", "LINE emoji", el("span", "recent line", "LINE"));
+  grid.replaceChildren();
+  grid.scrollTop = 0;
+  if (emojiTab === "recent") {
+    if (!recent.length) grid.append(el("div", "sp-msg", "Emoji you use show up here."));
+    for (const it of recent) grid.append(emojiButton(it));
+    return;
+  }
+  const set = EMOJI_SETS.find((x) => x.id === emojiTab);
+  if (set) {
+    for (const u of set.list.split(" ")) grid.append(emojiButton({u}));
+    return;
+  }
+  // LINE emoji: the user's packs, fetched the first time the tab is opened.
+  if (!lineEmojiPacks) lineEmojiPacks = api("/api/emoji").catch((e) => { lineEmojiPacks = null; throw e; });
+  grid.append(el("div", "sp-msg", "Loading LINE emoji…"));
+  let packs;
+  try {
+    packs = await lineEmojiPacks;
+  } catch (e) {
+    if (emojiTab === "line") grid.replaceChildren(el("div", "sp-msg", "Could not load your LINE emoji: " + e.message));
+    return;
+  }
+  if (emojiTab !== "line" || !emojiPanelOpen()) return;
+  grid.replaceChildren();
+  if (!packs.length) {
+    grid.append(el("div", "sp-msg", "You have no LINE emoji packs. LINE emoji you get in the LINE app show up here."));
+    return;
+  }
+  for (const p of packs) {
+    grid.append(el("div", "ep-head", p.name));
+    for (const e of p.emoji) grid.append(emojiButton({product: p.id, emoji: e.id, text: e.text}));
+  }
+}
+
+// Finds the inserted LINE emoji whose text is still in the draft (UTF-16
+// offsets, like mentions). Each inserted emoji matches one occurrence of its
+// text, scanning from the start; a text that was edited is sent as text.
+function emojiIn(text, mentions) {
+  const out = [], used = new Set();
+  const free = (s, e) => !mentions.some((m) => s < m.end && e > m.start);
+  for (let i = 0; i < text.length && out.length < MAX_SENT_EMOJI;) {
+    const k = pendingEmoji.findIndex((p, j) => !used.has(j) && text.startsWith(p.text, i) && free(i, i + p.text.length));
+    if (k < 0) { i++; continue; }
+    const p = pendingEmoji[k];
+    used.add(k);
+    out.push({start: i, end: i + p.text.length, product: p.product, emoji: p.emoji});
+    i += p.text.length;
+  }
+  return out;
+}
+
+$("emoji-btn").onclick = () => toggleEmoji();
+// Escape (with focus in the panel) or a click outside closes the panel. The
+// event's path is checked, not the target: a tab click re-renders the tabs.
+$("emoji-panel").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); toggleEmoji(false); $("text").focus(); }
+});
+document.addEventListener("click", (e) => {
+  const path = e.composedPath();
+  if (emojiPanelOpen() && !path.includes($("emoji-panel")) && !path.includes($("emoji-btn"))) toggleEmoji(false);
+});
 
 // Replies: the message being replied to, shown above the composer.
 let replyTarget = null;
@@ -1697,9 +1871,11 @@ async function send(e) {
     if (replyTarget && replyTarget.chat === id) body.reply_to = replyTarget.id;
     const mentions = mentionsIn(text);
     if (mentions.length) body.mentions = mentions;
+    const emoji = emojiIn(text, mentions);
+    if (emoji.length) body.emoji = emoji;
     const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", body);
     input.value = ""; autosize();
-    pendingMentions = [];
+    pendingMentions = []; pendingEmoji = [];
     if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
       messages.push(m); renderMessages(true);
@@ -1840,7 +2016,10 @@ $("logout").onclick = () => {
 };
 $("search").oninput = renderChats;
 $("composer").onsubmit = send;
-$("text").oninput = () => { autosize(); updateMentionPick(); };
+$("text").oninput = () => {
+  autosize(); updateMentionPick();
+  if (!$("text").value) pendingEmoji = [];
+};
 $("text").addEventListener("click", () => updateMentionPick());
 $("text").addEventListener("blur", () => setTimeout(closeMentionPick, 150));
 $("attach").onclick = () => $("file-input").click();
@@ -1896,6 +2075,7 @@ $("text").onkeydown = (e) => {
     if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickMention(mentionPick.index); return; }
     if (e.key === "Escape") { e.preventDefault(); closeMentionPick(); return; }
   }
+  if (e.key === "Escape" && emojiPanelOpen()) { e.preventDefault(); toggleEmoji(false); return; }
   if (e.key === "Escape" && replyTarget) { e.preventDefault(); clearReply(); return; }
   if (e.key === "Escape" && !$("sticker-panel").classList.contains("hidden")) { e.preventDefault(); toggleStickers(false); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
