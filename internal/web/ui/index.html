@@ -482,7 +482,7 @@ function setTitle(title) { if (title && document.title !== title) document.title
 // Forget the open chat and everything cached for the account, after logging
 // out here or being logged out (the next login may be another account).
 function resetSession() {
-  openChat = null; messages = []; reads = {};
+  openChat = null; messages = []; reads = {}; loadingMessages = false;
   older = {more: false, loading: false};
   clearReply(); pendingMentions = []; closeMentionPick();
   $("conv-header").classList.add("hidden");
@@ -606,12 +606,14 @@ function renderChats() {
   }
 }
 
+let loadingMessages = false;  // the open chat's first page is being fetched
 async function selectChat(id) {
   const chat = chats.find((c) => c.id === id);
   if (!chat) return;
   if (!openChat || openChat.id !== id) linkPreviews.clear();
   openChat = chat;
   messages = [];
+  loadingMessages = true;
   older = {more: false, loading: false};
   $("conv-header").classList.remove("hidden");
   $("composer").classList.remove("hidden");
@@ -627,6 +629,7 @@ async function selectChat(id) {
   updateMuteBtn();
   renderChats();
   if (chat.invited) {
+    loadingMessages = false;
     $("composer").classList.add("hidden");
     toggleStickers(false);
     $("messages").replaceChildren(inviteCard(chat));
@@ -641,12 +644,14 @@ async function selectChat(id) {
     // Keep live messages that arrived while the page was loading.
     const got = new Set(msgs.map((m) => m.id));
     messages = msgs.concat(messages.filter((m) => !got.has(m.id))).sort((a, b) => a.time - b.time);
+    loadingMessages = false;
     older.more = msgs.length > 0;
     renderMessages(true);
     const box = $("messages");
     if (older.more && box.scrollHeight <= box.clientHeight + 40) loadOlder();
     markRead();
   } catch (e) {
+    if (openChat && openChat.id === id) loadingMessages = false;
     $("messages").replaceChildren(el("div", "empty error", "Could not load messages: " + e.message));
   }
   $("text").focus();
@@ -656,7 +661,7 @@ function renderMessages(scroll) {
   const box = $("messages");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   box.replaceChildren();
-  if (!messages.length) box.append(el("div", "empty", "No recent messages"));
+  if (!messages.length) box.append(el("div", "empty", loadingMessages ? "Loading…" : "No recent messages"));
   else if (older.more || older.loading) {
     const b = el("button", "older", older.loading ? "Loading…" : "Load earlier messages");
     b.disabled = older.loading;
@@ -1028,7 +1033,8 @@ function onEvent(evt) {
 // the reply target and picked mentions (selectChat would reset them).
 async function resyncOpenChat() {
   const id = openChat.id;
-  if (openChat.invited) return;
+  // A first load still running merges live messages itself.
+  if (openChat.invited || loadingMessages) return;
   const [msgs, r] = await Promise.all([
     api("/api/chats/" + encodeURIComponent(id) + "/messages"),
     api("/api/chats/" + encodeURIComponent(id) + "/reads").catch(() => null)]);
