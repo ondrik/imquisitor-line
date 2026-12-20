@@ -148,7 +148,6 @@ func TestChatListReloadKeepsMention(t *testing.T) {
 // the next "Load earlier messages" must continue where the cache now starts,
 // leaving no gap.
 func TestTrimmedCacheLeavesNoHistoryGap(t *testing.T) {
-	knownBug(t, 3)
 	// The chat's history on the server: IDs 1000..1299, time = ID.
 	var history []line.Message
 	for id := 1000; id < 1300; id++ {
