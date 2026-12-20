@@ -27,12 +27,14 @@ func (u *Unread) Reset(counts map[string]int) {
 	}
 }
 
-// Add increments the count of a chat.
+// Add changes the count of a chat by n (which may be negative); the count
+// doesn't go below zero.
 func (u *Unread) Add(chat string, n int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if n > 0 {
-		u.counts[chat] += n
+	u.counts[chat] += n
+	if u.counts[chat] <= 0 {
+		delete(u.counts, chat)
 	}
 }
 

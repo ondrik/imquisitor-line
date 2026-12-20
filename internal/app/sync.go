@@ -352,7 +352,7 @@ func (a *App) handleOperation(ctx context.Context, r *run, mgr *e2ee.Manager, op
 			a.publishChats()
 		}
 	case opUnsendLocal, opUnsendRemote:
-		a.removeMessage(op.Param1, op.Param2)
+		a.removeMessage(op.Param1, op.Param2, op.Type == opUnsendRemote)
 	case opChatUpdate, opChatUpdate2:
 		r.bg.Go(func() { a.refreshChat(r.ctx, op.Param1) })
 	case opReactionSelf, opReactionOther:
@@ -421,8 +421,12 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 	a.publishChats()
 }
 
-func (a *App) removeMessage(chatID, msgID string) {
+// removeMessage drops an unsent message: from the chat, from the chat list
+// preview if it was the last message, from the unread count if someone else
+// unsent (byOther) their newest message, and from the media cache.
+func (a *App) removeMessage(chatID, msgID string, byOther bool) {
 	a.mu.Lock()
+	wasLast := false
 	if chat := a.chats[chatID]; chat != nil {
 		for i, m := range chat.messages {
 			if m.ID == msgID {
@@ -431,8 +435,28 @@ func (a *App) removeMessage(chatID, msgID string) {
 			}
 		}
 		chat.pending = slices.DeleteFunc(chat.pending, func(m Message) bool { return m.ID == msgID })
+		if chat.lastMsgID == msgID {
+			// Show the previous message, if it is known, instead.
+			wasLast = true
+			chat.Preview, chat.PreviewSticker = "", ""
+			prev := chat.messages
+			if !chat.loaded {
+				prev = chat.pending
+			}
+			if n := len(prev); n > 0 {
+				chat.setPreview(prev[n-1])
+				chat.lastMsgID = prev[n-1].ID
+			}
+		}
 	}
 	a.mu.Unlock()
+	a.media.forget(msgID)
+	if wasLast && byOther && a.unread.Get(chatID) > 0 {
+		// The newest message is unread if any message is.
+		a.unread.Add(chatID, -1)
+		a.publishUnread()
+	}
+	a.publishChats()
 	a.hub.Publish(Event{Type: EventUnsend, Chat: chatID, ID: msgID})
 }
 
