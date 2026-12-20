@@ -609,6 +609,7 @@ function renderChats() {
 async function selectChat(id) {
   const chat = chats.find((c) => c.id === id);
   if (!chat) return;
+  if (!openChat || openChat.id !== id) linkPreviews.clear();
   openChat = chat;
   messages = [];
   older = {more: false, loading: false};
@@ -1170,12 +1171,14 @@ function cardEl(m) {
 }
 
 // Link previews, from LINE's page info service (cached per link).
+// url -> Promise of the preview. Holds the open chat's links (it is cleared
+// when another chat is opened); evicting during a render would re-request
+// every preview on each re-render once a chat has many links.
 const linkPreviews = new Map();
 function linkPreviewEl(url) {
   const box = el("div");
   if (!linkPreviews.has(url)) {
     linkPreviews.set(url, api("/api/preview?url=" + encodeURIComponent(url)).catch(() => null));
-    if (linkPreviews.size > 300) linkPreviews.delete(linkPreviews.keys().next().value);
   }
   linkPreviews.get(url).then((p) => {
     if (!p || !box.isConnected) return;
