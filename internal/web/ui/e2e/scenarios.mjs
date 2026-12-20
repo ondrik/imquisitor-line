@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -52,6 +52,27 @@ export const scenarios = {
       const text = await p.ev(TEXT);
       for (const m of ["old message 1", "old message 2", "old message 3"]) t.expect(text.includes(m), `"${m}" is shown`);
       t.expect(await p.ev(visible("composer")), "composer is visible");
+    } finally { await p.close(); }
+  },
+
+  // A chat muted in the LINE app: the helper can't unmute it, so the bell is
+  // dimmed, the header says so, and a click explains it instead of doing nothing.
+  async linemuted(t) {
+    await reset(t, "mutedline=1");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      t.expect(await p.ev(visible("conv-note")), `the header says "Muted in LINE"`);
+      t.expect(await p.ev("document.getElementById('mute-btn').classList.contains('line-muted')"), "the bell is dimmed");
+      t.expect(!(await p.ev("document.getElementById('mute-btn').disabled")), "the bell can be clicked");
+      await p.ev("document.getElementById('mute-btn').click(); 1");
+      await sleep(300);
+      t.expect(/unmute this chat in LINE/.test(await p.ev("(document.getElementById('toast') || {}).textContent || ''")), "clicking explains where to unmute it");
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/mute"));
+      t.expect(posts.length === 0, `nothing is sent to the helper (got ${JSON.stringify(posts)})`);
+      await p.ev("selectChat('u2')");
+      t.expect(!(await p.ev(visible("conv-note"))), "a chat not muted in LINE has no note");
+      t.expect(!(await p.ev("document.getElementById('mute-btn').classList.contains('line-muted')")), "and a normal bell");
     } finally { await p.close(); }
   },
 
