@@ -27,15 +27,18 @@ export async function launch(url) {
   const chrome = spawn(process.env.CHROME || "google-chrome", [
     "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
     "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1000,700", "about:blank"],
-  {stdio: ["ignore", "ignore", "pipe"]});
+  {stdio: ["ignore", "ignore", "pipe"], detached: true}); // own process group, to kill its helpers too
   let ws;
   const exited = new Promise((r) => chrome.on("exit", r));
-  // close kills Chrome and removes its profile.
+  // close kills Chrome and its helper processes and removes its profile.
   const close = async () => {
     try { ws?.close(); } catch { /* ignore */ }
-    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill("SIGKILL");
+    try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* already gone */ }
     await exited;
-    fs.rmSync(profile, {recursive: true, force: true, maxRetries: 5});
+    for (let i = 0; i < 20; i++) {
+      try { fs.rmSync(profile, {recursive: true, force: true}); return; } catch { await sleep(100); } // helpers may still be writing
+    }
+    console.error(`warning: could not remove ${profile}`);
   };
   try {
     const browserURL = await devtoolsURL(chrome);
