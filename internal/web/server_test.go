@@ -34,6 +34,7 @@ type fakeBackend struct {
 	stickers  []string
 	muted     []string
 	forwarded []string
+	suggestQ  []string
 	hub       *app.Hub
 }
 
@@ -100,6 +101,10 @@ func (f *fakeBackend) Sticon(context.Context, string, string) ([]byte, string, e
 }
 func (f *fakeBackend) StickerPacks(context.Context) ([]app.StickerPack, error) {
 	return []app.StickerPack{{ID: "1", Name: "Pack", Stickers: []string{"10", "11"}}}, nil
+}
+func (f *fakeBackend) SuggestStickers(_ context.Context, q string) app.StickerSuggestions {
+	f.suggestQ = append(f.suggestQ, q)
+	return app.StickerSuggestions{Available: true, Stickers: []app.SuggestedSticker{{Pack: "1", Sticker: "10"}}}
 }
 func (f *fakeBackend) EmojiPacks(context.Context) ([]app.EmojiPack, error) {
 	return []app.EmojiPack{{ID: "p1", Name: "Pack", Emoji: []app.EmojiItem{{ID: "001", Text: "(smile)"}}}}, nil
@@ -548,6 +553,14 @@ func TestReactAndSticker(t *testing.T) {
 	rec := do(s, http.MethodGet, "/api/stickers", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"stickers":["10","11"]`) {
 		t.Errorf("sticker packs: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(s, http.MethodGet, "/api/stickers/suggest?q=D%C3%ADky", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"available":true,"stickers":[{"pack":"1","sticker":"10"}]}` ||
+		len(fb.suggestQ) != 1 || fb.suggestQ[0] != "Díky" {
+		t.Errorf("sticker suggestions: %d %s (q %v)", rec.Code, rec.Body.String(), fb.suggestQ)
+	}
+	if rec := do(s, http.MethodGet, "/api/stickers/suggest?q=hi", "127.0.0.1:29999", nil); rec.Code == http.StatusOK {
+		t.Errorf("sticker suggestions without the cookie: %d", rec.Code)
 	}
 	rec = do(s, http.MethodGet, "/api/reactions", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":2`) {

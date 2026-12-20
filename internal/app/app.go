@@ -80,6 +80,7 @@ type App struct {
 	stickers  ownedList[*stickerPack]
 	emoji     ownedList[*emojiPack]
 	emojiMeta emojiMetaCache
+	stickerKW stickerKeywordCache
 	previews  linkPreviews
 
 	flowMu     sync.Mutex
