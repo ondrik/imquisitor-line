@@ -167,6 +167,8 @@ func (a *App) recordSent(m Message) {
 	a.mu.Lock()
 	if chat := a.chats[m.ChatID]; chat != nil {
 		chat.addLive(m)
+		a.ingestSeq++
+		chat.seq = a.ingestSeq
 		chat.LastTime, chat.lastMsgID = max(chat.LastTime, m.Time), m.ID
 		chat.setPreview(m)
 	}

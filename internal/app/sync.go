@@ -380,6 +380,8 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 	}
 	isNew := m.Time > chat.LastTime
 	chat.addLive(m)
+	a.ingestSeq++
+	chat.seq = a.ingestSeq
 	if isNew || chat.lastMsgID == "" {
 		chat.LastTime = max(chat.LastTime, m.Time)
 		chat.setPreview(m)

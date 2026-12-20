@@ -40,6 +40,11 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		LastMessagesPerMessageBoxCount: 1,
 	}
 	seen := make(map[string]bool)
+	// Chats changed by live messages after this point are newer than the
+	// snapshot; see the merge below.
+	a.mu.Lock()
+	startSeq := a.ingestSeq
+	a.mu.Unlock()
 	for {
 		res, err := callResult(a, ctx, func(c *line.Client) (*line.MessageBoxesResponse, error) {
 			return c.GetMessageBoxes(opts)
@@ -112,7 +117,31 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 	a.fillChatInfo(ctx, entries)
 
 	a.mu.Lock()
+	// Keep what live messages changed while the snapshot was being fetched:
+	// the newer last message and preview, the higher unread count, and chats
+	// that the snapshot doesn't have yet.
+	for id, old := range a.chats {
+		if old.seq <= startSeq {
+			continue
+		}
+		e := entries[id]
+		if e == nil {
+			entries[id] = old
+			counts[id] = a.unread.Get(id)
+			continue
+		}
+		if old.LastTime >= e.LastTime {
+			e.LastTime, e.lastMsgID = old.LastTime, old.lastMsgID
+			e.Preview, e.PreviewSticker = old.Preview, old.PreviewSticker
+		}
+		e.seq, e.pending = old.seq, old.pending
+		counts[id] = max(counts[id], a.unread.Get(id))
+	}
 	for id, e := range entries {
+		if old := a.chats[id]; old != nil && old != e && counts[id] > 0 {
+			// An unread @mention stays marked while the chat is unread.
+			e.Mentioned = e.Mentioned || old.Mentioned
+		}
 		if old := a.chats[id]; old != nil && old.loaded {
 			e.loaded, e.messages, e.checkedID = true, old.messages, old.checkedID
 			e.older, e.noMore = old.older, old.noMore
@@ -125,8 +154,8 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		}
 	}
 	a.chats = entries
-	a.mu.Unlock()
 	a.unread.Reset(counts)
+	a.mu.Unlock()
 	a.publishChats()
 	a.publishUnread()
 

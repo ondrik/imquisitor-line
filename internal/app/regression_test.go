@@ -63,7 +63,6 @@ func TestMessageDuringFirstLoadIsKept(t *testing.T) {
 // #2: a chat-list reload (fullSync) must not commit a snapshot of the message
 // boxes taken before messages that were ingested while it ran.
 func TestChatListReloadKeepsLiveMessages(t *testing.T) {
-	knownBug(t, 2)
 	started, release := make(chan struct{}), make(chan struct{})
 	box := line.MessageBox{ID: "u2", UnreadCount: "0", LastMessages: []line.Message{lineText("500", "u2", "uSelf", 1000)}}
 	f := &fakeLINE{handlers: map[string]func([]byte) any{
@@ -117,7 +116,6 @@ func TestChatListReloadKeepsLiveMessages(t *testing.T) {
 // #2: a reload must keep the unread @mention marker of a chat that still has
 // unread messages.
 func TestChatListReloadKeepsMention(t *testing.T) {
-	knownBug(t, 2)
 	box := line.MessageBox{ID: "c1", UnreadCount: "1", LastMessages: []line.Message{lineText("101", "u2", "c1", 1000)}}
 	f := &fakeLINE{handlers: map[string]func([]byte) any{
 		"getMessageBoxes": func([]byte) any {
