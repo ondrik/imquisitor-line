@@ -37,8 +37,10 @@ type Session struct {
 	E2EEKeyID      string            `json:"e2ee_key_id,omitempty"`
 	// Revision is the last processed operation revision, RevisionAt when it
 	// was saved (Unix milliseconds).
-	Revision   int64 `json:"revision,omitempty"`
-	RevisionAt int64 `json:"revision_at,omitempty"`
+	Revision int64 `json:"revision,omitempty"`
+	// MutedChats are chats muted in this helper (no notifications).
+	MutedChats []string `json:"muted_chats,omitempty"`
+	RevisionAt int64    `json:"revision_at,omitempty"`
 }
 
 // LoggedIn reports whether the session has a usable access token.

@@ -71,6 +71,7 @@ type App struct {
 	media *mediaStore
 
 	stickers stickerPacks
+	previews linkPreviews
 
 	flowMu     sync.Mutex
 	mediaFlows map[string]mediaFlow
@@ -170,6 +171,8 @@ func (a *App) Chats() []Chat {
 			c.Mentioned, chat.Mentioned = false, false
 		}
 		chat.HasAvatar = c.picture != ""
+		chat.Muted = chat.MutedInLINE || a.mutedLocally(c.ID)
+		chat.ReadUntil = nil
 		out = append(out, chat)
 	}
 	a.mu.Unlock()

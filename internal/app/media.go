@@ -34,7 +34,7 @@ var ErrUnknownMedia = errors.New("unknown media")
 
 // MediaInfo describes a picture or video the UI can load from /api/media/{id}.
 type MediaInfo struct {
-	Kind     string `json:"kind"` // "image", "video", "sticker" or "file"
+	Kind     string `json:"kind"` // "image", "video", "audio", "sticker" or "file"
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 	Duration int    `json:"duration,omitempty"` // milliseconds
@@ -64,6 +64,8 @@ type mediaRef struct {
 	mime       string
 	// stickerURLs are tried in order (stickers only).
 	stickerURLs []string
+	// stickerMD is the sticker's STK* metadata, for forwarding it.
+	stickerMD map[string]string
 }
 
 type mediaStore struct {
@@ -177,6 +179,24 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		if info.Name == "" || strings.ContainsAny(info.Name, `/\`) {
 			info.Name = "LINE-" + msg.ID + mimeExtension(ref.mime)
 		}
+	case contentAudio:
+		// Voice messages, as the connector's handlers/audio.go: E2EE ones
+		// have an OID (SID "ema"); plain ones live at r/talk/m/{messageID}.
+		ref = &mediaRef{kind: "audio", msgID: msg.ID, sid: "ema", oid: md["OID"], mime: "audio/mp4"}
+		if ref.oid == "" && strings.Contains(body, "OID") {
+			var p struct {
+				OID string `json:"OID"`
+			}
+			if json.Unmarshal([]byte(body), &p) == nil {
+				ref.oid = p.OID
+			}
+		}
+		if ref.oid == "" {
+			ref.oid, ref.plain, ref.sid = msg.ID, true, "m"
+		}
+		info.Kind = "audio"
+		info.Duration, _ = strconv.Atoi(md["DURATION"])
+		info.Name = "LINE-voice-" + msg.ID + ".m4a"
 	case contentFile:
 		// Mirrors the connector's handlers/file.go: E2EE files have an OID
 		// (SID "emf"); plain ones live at r/talk/m/{messageID}.
@@ -200,7 +220,13 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		if urls == nil {
 			return nil
 		}
-		a.media.put(&mediaRef{kind: "sticker", msgID: msg.ID, stickerURLs: urls})
+		stk := map[string]string{}
+		for _, k := range []string{"STKPKGID", "STKID", "STKVER", "STKOPT", "STKHASH", "STKTXT"} {
+			if v := md[k]; v != "" {
+				stk[k] = v
+			}
+		}
+		a.media.put(&mediaRef{kind: "sticker", msgID: msg.ID, stickerURLs: urls, stickerMD: stk})
 		return &MediaInfo{Kind: "sticker"}
 	default:
 		return nil
@@ -288,7 +314,7 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 		}
 		data = plain
 	}
-	if sniffed := http.DetectContentType(data); ref.kind != "file" && (strings.HasPrefix(sniffed, "image/") ||
+	if sniffed := http.DetectContentType(data); ref.kind != "file" && ref.kind != "audio" && (strings.HasPrefix(sniffed, "image/") ||
 		(strings.HasPrefix(sniffed, "video/") && !preview)) {
 		mime = sniffed
 	}

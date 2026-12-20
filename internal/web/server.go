@@ -47,6 +47,17 @@ type Backend interface {
 	StickerPacks(ctx context.Context) ([]app.StickerPack, error)
 	StickerImage(ctx context.Context, packID, stickerID string) ([]byte, string, error)
 	SendSticker(ctx context.Context, chatID, packID, stickerID, replyTo string) (*app.Message, error)
+	SetMuted(chatID string, muted bool) error
+	AcceptInvite(ctx context.Context, chatID string) error
+	DeclineInvite(ctx context.Context, chatID string) error
+	Reads(chatID string) map[string]int64
+	Unsend(ctx context.Context, chatID, msgID string) error
+	Friends(ctx context.Context) ([]app.Person, error)
+	FindUser(ctx context.Context, userID string) (*app.Person, error)
+	OpenChat(ctx context.Context, mid string) (*app.Chat, error)
+	Forward(ctx context.Context, fromChat, msgID, toChat string) (*app.Message, error)
+	Preview(ctx context.Context, rawURL string) (*app.LinkPreview, error)
+	LinkImage(ctx context.Context, rawURL string) ([]byte, string, error)
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
 	UserAvatar(ctx context.Context, mid string) ([]byte, string, error)
 	Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error)
@@ -99,6 +110,17 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
 	s.mux.HandleFunc("GET /api/sticon/{product}/{emoji}", s.handleSticon)
 	s.mux.HandleFunc("GET /api/sticker/{pack}/{sticker}", s.handleStickerImage)
+	s.mux.HandleFunc("POST /api/chats/{id}/mute", s.handleMute)
+	s.mux.HandleFunc("POST /api/chats/{id}/accept", s.handleAccept)
+	s.mux.HandleFunc("POST /api/chats/{id}/decline", s.handleDecline)
+	s.mux.HandleFunc("GET /api/chats/{id}/reads", s.handleReads)
+	s.mux.HandleFunc("POST /api/chats/{id}/unsend", s.handleUnsend)
+	s.mux.HandleFunc("POST /api/chats/{id}/forward", s.handleForward)
+	s.mux.HandleFunc("GET /api/friends", s.handleFriends)
+	s.mux.HandleFunc("POST /api/find-user", s.handleFindUser)
+	s.mux.HandleFunc("POST /api/open-chat", s.handleOpenChat)
+	s.mux.HandleFunc("GET /api/preview", s.handlePreview)
+	s.mux.HandleFunc("GET /api/link-image", s.handleLinkImage)
 	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
 	s.mux.HandleFunc("GET /api/user-avatar/{id}", s.handleUserAvatar)
 	s.mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
@@ -369,6 +391,134 @@ func (s *Server) handleSticon(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStickerImage(w http.ResponseWriter, r *http.Request) {
 	data, contentType, err := s.backend.StickerImage(r.Context(), r.PathValue("pack"), r.PathValue("sticker"))
 	s.serveImage(w, r, data, contentType, err)
+}
+
+func (s *Server) handleMute(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Muted bool `json:"muted"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	s.reply(w, nil, s.backend.SetMuted(id, body.Muted))
+}
+
+func (s *Server) handleAccept(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.chatID(w, r); ok {
+		s.reply(w, nil, s.backend.AcceptInvite(r.Context(), id))
+	}
+}
+
+func (s *Server) handleDecline(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.chatID(w, r); ok {
+		s.reply(w, nil, s.backend.DeclineInvite(r.Context(), id))
+	}
+}
+
+func (s *Server) handleReads(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.chatID(w, r); ok {
+		reads := s.backend.Reads(id)
+		if reads == nil {
+			reads = map[string]int64{}
+		}
+		writeJSON(w, reads)
+	}
+}
+
+func (s *Server) handleUnsend(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Message string `json:"message"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	s.reply(w, nil, s.backend.Unsend(r.Context(), id, body.Message))
+}
+
+func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Message string `json:"message"`
+		To      string `json:"to"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	known := false
+	for _, c := range s.backend.Chats() {
+		known = known || c.ID == body.To
+	}
+	if !known {
+		jsonError(w, http.StatusNotFound, "unknown chat")
+		return
+	}
+	msg, err := s.backend.Forward(r.Context(), id, body.Message, body.To)
+	s.reply(w, msg, err)
+}
+
+func (s *Server) handleFriends(w http.ResponseWriter, r *http.Request) {
+	people, err := s.backend.Friends(r.Context())
+	s.reply(w, people, err)
+}
+
+func (s *Server) handleFindUser(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	p, err := s.backend.FindUser(r.Context(), body.ID)
+	s.reply(w, p, err)
+}
+
+func (s *Server) handleOpenChat(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MID string `json:"mid"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	c, err := s.backend.OpenChat(r.Context(), body.MID)
+	s.reply(w, c, err)
+}
+
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	p, err := s.backend.Preview(r.Context(), r.URL.Query().Get("url"))
+	if err == nil && p == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "null\n")
+		return
+	}
+	s.reply(w, p, err)
+}
+
+func (s *Server) handleLinkImage(w http.ResponseWriter, r *http.Request) {
+	data, contentType, err := s.backend.LinkImage(r.Context(), r.URL.Query().Get("u"))
+	s.serveImage(w, r, data, contentType, err)
+}
+
+// reply writes v (or {"ok":true} when v is nil) or the error.
+func (s *Server) reply(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	if v == nil {
+		v = map[string]bool{"ok": true}
+	}
+	writeJSON(w, v)
 }
 
 // serveImage serves a sticker or emoji picture, which never changes.

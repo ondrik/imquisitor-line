@@ -232,7 +232,7 @@ func (a *App) applyReaction(chatID, msgID, mid string, r *Reaction) {
 	changed := !slices.Equal(before, m.Reactions)
 	evt := Event{Type: EventReaction, Chat: chatID, ID: msgID, Reactions: m.Reactions,
 		ChatName: chat.Name, Group: chat.Group}
-	if r != nil && !r.Me && m.FromMe && changed {
+	if r != nil && !r.Me && m.FromMe && changed && !chat.MutedInLINE && !a.mutedLocallyLocked(chatID) {
 		evt.Notify = true
 		evt.Text = r.Name + " reacted " + reactionText(*r) + " to: " + previewText(Message{Text: m.Text})
 	}

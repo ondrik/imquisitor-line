@@ -346,6 +346,15 @@ func (a *App) handleOperation(ctx context.Context, r *run, mgr *e2ee.Manager, op
 		r.bg.Go(func() { a.refreshChat(r.ctx, op.Param1) })
 	case opReactionSelf, opReactionOther:
 		a.handleReactionOp(ctx, op)
+	case opInviteIntoChat, opNotifiedInviteIntoChat:
+		a.handleInviteOp(r, op)
+	case opAcceptChatInvitation:
+		a.joinedChat(op.Param1)
+		r.bg.Go(func() { a.refreshChat(r.ctx, op.Param1) })
+	case opRejectChatInvitation:
+		a.dropChat(op.Param1)
+	case opReadReceipt:
+		a.handleReadOp(op)
 	}
 }
 
@@ -378,6 +387,7 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 		chat.lastMsgID = m.ID
 	}
 	chatName, group := chat.Name, chat.Group
+	muted := chat.MutedInLINE || a.mutedLocallyLocked(chatID)
 	a.mu.Unlock()
 	if isNewChat {
 		r.bg.Go(func() { a.refreshChat(r.ctx, chatID) })
@@ -395,7 +405,7 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 			a.mu.Unlock()
 		}
 	}
-	a.hub.Publish(Event{Type: EventMessage, Chat: chatID, ChatName: chatName, Group: group, Message: &m, Notify: isNew && !fromMe})
+	a.hub.Publish(Event{Type: EventMessage, Chat: chatID, ChatName: chatName, Group: group, Message: &m, Notify: isNew && !fromMe && (!muted || m.MentionsMe)})
 	a.publishUnread()
 	a.publishChats()
 }

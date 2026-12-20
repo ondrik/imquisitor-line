@@ -59,7 +59,7 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		opts.MinChatID = next
 	}
 	groups, err := callResult(a, ctx, func(c *line.Client) (*line.GetAllChatMidsResponse, error) {
-		return c.GetAllChatMids(true, false)
+		return c.GetAllChatMids(true, true)
 	})
 	if err != nil {
 		a.log.Warn().Str("error", sanitizeError(err)).Msg("Failed to list groups")
@@ -96,6 +96,11 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 	for _, id := range groups.MemberChatMids {
 		add(id)
 	}
+	for _, id := range groups.InvitedChatMids {
+		if isGroupMID(id) && entries[id] == nil {
+			add(id).Invited = true
+		}
+	}
 
 	var users []string
 	for id := range entries {
@@ -111,6 +116,9 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		if old := a.chats[id]; old != nil && old.loaded {
 			e.loaded, e.messages, e.checkedID = true, old.messages, old.checkedID
 			e.older, e.noMore = old.older, old.noMore
+		}
+		if old := a.chats[id]; old != nil {
+			e.ReadUntil, e.InvitedBy = old.ReadUntil, old.InvitedBy
 		}
 		if e.Preview == "" && a.chats[id] != nil {
 			e.Preview, e.PreviewSticker = a.chats[id].Preview, a.chats[id].PreviewSticker
@@ -186,7 +194,7 @@ func (a *App) fillChatInfo(ctx context.Context, entries map[string]*chatEntry) {
 		}
 		for _, chat := range res.Chats {
 			if e := entries[chat.ChatMid]; e != nil {
-				e.Name, e.picture = chat.ChatName, chat.PicturePath
+				e.Name, e.picture, e.MutedInLINE = chat.ChatName, chat.PicturePath, chat.NotificationDisabled
 			}
 		}
 	}
@@ -235,7 +243,7 @@ func (a *App) refreshChat(ctx context.Context, chatID string) {
 	a.fillChatInfo(ctx, map[string]*chatEntry{chatID: tmp})
 	a.mu.Lock()
 	if e := a.chats[chatID]; e != nil {
-		e.Name, e.picture = tmp.Name, tmp.picture
+		e.Name, e.picture, e.MutedInLINE = tmp.Name, tmp.picture, tmp.MutedInLINE
 	}
 	a.mu.Unlock()
 	a.publishChats()
@@ -309,7 +317,7 @@ func messageTime(msg *line.Message) int64 {
 func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.Message, chatID, self string) Message {
 	body, failed := msg.Text, false
 	switch msg.ContentType {
-	case contentText, contentLocation, contentImage, contentVideo, contentFile:
+	case contentText, contentLocation, contentImage, contentVideo, contentAudio, contentFile:
 		body, failed = a.decryptBody(ctx, mgr, msg, chatID)
 	}
 	text, placeholder := messageText(msg, body, failed)
@@ -323,13 +331,21 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 		Placeholder: placeholder,
 	}
 	switch msg.ContentType {
-	case contentImage, contentVideo, contentSticker, contentFile:
+	case contentImage, contentVideo, contentAudio, contentSticker, contentFile:
 		// Media keys may be in the decrypted body or in the metadata.
 		m.Media = a.mediaInfoFor(msg, body)
+	case contentLocation:
+		m.Location = locationOf(msg, body)
+	case contentContact:
+		m.Contact = contactOf(msg.ContentMetadata)
+	}
+	if isPostNotification(msg) {
+		m.Post = postOf(msg.ContentMetadata)
 	}
 	m.ReplyTo = replyTarget(msg)
 	if msg.ContentType == contentText && !m.Placeholder {
 		m.Mentions = parseMentions(msg.ContentMetadata, utf16Len(m.Text))
+		m.Emoji = inlineEmoji(body, msg.ContentMetadata, utf16Len(m.Text))
 		m.MentionsMe = !m.FromMe && mentionsUser(m.Mentions, self)
 		for i := range m.Mentions {
 			m.Mentions[i].Me = m.Mentions[i].All || (self != "" && m.Mentions[i].MID == self)
@@ -359,6 +375,11 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 		out := slices.Clone(chat.messages)
 		a.mu.Unlock()
 		return out, nil
+	}
+	if chat.Invited {
+		// Messages can be read only after joining.
+		a.mu.Unlock()
+		return []Message{}, nil
 	}
 	a.mu.Unlock()
 

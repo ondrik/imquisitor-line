@@ -26,12 +26,14 @@ const (
 )
 
 type fakeBackend struct {
-	mu       sync.Mutex
-	sent     []string
-	files    []string
-	reacted  []string
-	stickers []string
-	hub      *app.Hub
+	mu        sync.Mutex
+	sent      []string
+	files     []string
+	reacted   []string
+	stickers  []string
+	muted     []string
+	forwarded []string
+	hub       *app.Hub
 }
 
 func (f *fakeBackend) Status() app.Status {
@@ -65,6 +67,31 @@ func (f *fakeBackend) MarkRead(context.Context, string) error { return nil }
 func (f *fakeBackend) React(_ context.Context, chat, msg string, c app.ReactionChoice) error {
 	f.reacted = append(f.reacted, chat+"/"+msg+"/"+strconv.Itoa(c.Type)+c.Product+c.Emoji)
 	return nil
+}
+func (f *fakeBackend) SetMuted(chat string, muted bool) error {
+	f.muted = append(f.muted, chat+"/"+strconv.FormatBool(muted))
+	return nil
+}
+func (f *fakeBackend) AcceptInvite(context.Context, string) error   { return nil }
+func (f *fakeBackend) DeclineInvite(context.Context, string) error  { return nil }
+func (f *fakeBackend) Reads(string) map[string]int64                { return nil }
+func (f *fakeBackend) Unsend(context.Context, string, string) error { return nil }
+func (f *fakeBackend) Friends(context.Context) ([]app.Person, error) {
+	return []app.Person{{MID: "u3", Name: "Ann"}}, nil
+}
+func (f *fakeBackend) FindUser(_ context.Context, id string) (*app.Person, error) {
+	return &app.Person{MID: "u4", Name: id}, nil
+}
+func (f *fakeBackend) OpenChat(_ context.Context, mid string) (*app.Chat, error) {
+	return &app.Chat{ID: mid}, nil
+}
+func (f *fakeBackend) Forward(_ context.Context, from, msg, to string) (*app.Message, error) {
+	f.forwarded = append(f.forwarded, from+"/"+msg+"->"+to)
+	return &app.Message{ID: "10", ChatID: to}, nil
+}
+func (f *fakeBackend) Preview(context.Context, string) (*app.LinkPreview, error) { return nil, nil }
+func (f *fakeBackend) LinkImage(context.Context, string) ([]byte, string, error) {
+	return nil, "", app.ErrUnknownMedia
 }
 func (f *fakeBackend) Sticon(context.Context, string, string) ([]byte, string, error) {
 	return nil, "", app.ErrUnknownMedia
@@ -524,5 +551,29 @@ func TestReactAndSticker(t *testing.T) {
 	rec = do(s, http.MethodGet, "/api/sticon/a/b", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown sticon: %d", rec.Code)
+	}
+}
+
+func TestMuteForwardPreview(t *testing.T) {
+	s, fb := newTestServer()
+	if rec := postJSON(s, "/api/chats/u1_x-y%3Az/mute", `{"muted":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("mute: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postJSON(s, "/api/chats/u1_x-y%3Az/forward", `{"message":"5","to":"nope"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("forward to unknown chat: %d", rec.Code)
+	}
+	if rec := postJSON(s, "/api/chats/u1_x-y%3Az/forward", `{"message":"5","to":"u1_x-y:z"}`); rec.Code != http.StatusOK {
+		t.Errorf("forward: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(fb.muted) != 1 || fb.muted[0] != "u1_x-y:z/true" || len(fb.forwarded) != 1 {
+		t.Errorf("muted %v forwarded %v", fb.muted, fb.forwarded)
+	}
+	rec := do(s, http.MethodGet, "/api/preview?url=https%3A%2F%2Fexample.com", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Errorf("preview: %d %q", rec.Code, rec.Body.String())
+	}
+	rec = do(s, http.MethodGet, "/api/chats/u1_x-y%3Az/reads", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "{}" {
+		t.Errorf("reads: %d %q", rec.Code, rec.Body.String())
 	}
 }

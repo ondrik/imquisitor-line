@@ -45,6 +45,16 @@ type Chat struct {
 	PreviewSticker string `json:"preview_sticker,omitempty"`
 	// Mentioned is set while an unread message mentions the user.
 	Mentioned bool `json:"mentioned,omitempty"`
+	// Muted chats don't notify (except mentions of the user). MutedInLINE
+	// is set for groups muted in the LINE apps, which the helper can't unmute.
+	Muted       bool `json:"muted,omitempty"`
+	MutedInLINE bool `json:"muted_line,omitempty"`
+	// Invited is set for groups the user is invited to but hasn't joined.
+	Invited   bool   `json:"invited,omitempty"`
+	InvitedBy string `json:"invited_by,omitempty"`
+	// ReadUntil maps people who read the chat to the time they last read it
+	// (only reads seen since the helper started).
+	ReadUntil map[string]int64 `json:"read_until,omitempty"`
 }
 
 // Message is a chat message as shown by the web UI.
@@ -71,6 +81,12 @@ type Message struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Call is set for call events; Text then describes the call.
 	Call *CallInfo `json:"call,omitempty"`
+	// Emoji are LINE emoji in a text message.
+	Emoji []InlineEmoji `json:"emoji,omitempty"`
+	// Location, Contact and Post describe those kinds of messages.
+	Location *LocationInfo `json:"location,omitempty"`
+	Contact  *ContactCard  `json:"contact,omitempty"`
+	Post     *PostInfo     `json:"post,omitempty"`
 	// Reactions are the reactions to the message, one per person.
 	Reactions []Reaction `json:"reactions,omitempty"`
 }
@@ -91,6 +107,10 @@ const (
 	EventUnread  = "unread"  // Total unread count / title changed.
 	// EventReaction: the reactions to message ID in Chat are now Reactions.
 	EventReaction = "reaction"
+	// EventInvite: the user was invited to group Chat (Text says by whom).
+	EventInvite = "invite"
+	// EventRead: Reads maps readers of Chat to the time they read it until.
+	EventRead = "read"
 )
 
 // Event is pushed to the browser over server-sent events.
@@ -105,6 +125,7 @@ type Event struct {
 	Unread   int      `json:"unread,omitempty"`
 	Title    string   `json:"title,omitempty"`
 	// Reactions and Text (a notification's body) for EventReaction.
-	Reactions []Reaction `json:"reactions,omitempty"`
-	Text      string     `json:"text,omitempty"`
+	Reactions []Reaction       `json:"reactions,omitempty"`
+	Text      string           `json:"text,omitempty"`
+	Reads     map[string]int64 `json:"reads,omitempty"`
 }

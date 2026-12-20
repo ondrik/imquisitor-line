@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -229,6 +230,15 @@ func (a *App) SendSticker(ctx context.Context, chatID, packID, stickerID, replyT
 	if replyTo != "" && !validMessageID(replyTo) {
 		return nil, errors.New("invalid reply target")
 	}
+	p, err := a.findSticker(ctx, packID, stickerID)
+	if err != nil {
+		return nil, err
+	}
+	return a.sendStickerMetadata(ctx, chatID, p.metadata(stickerID), replyTo)
+}
+
+// sendStickerMetadata sends a sticker message with the given STK* metadata.
+func (a *App) sendStickerMetadata(ctx context.Context, chatID string, md map[string]string, replyTo string) (*Message, error) {
 	self := a.selfMid()
 	if self == "" {
 		return nil, errNotLoggedIn
@@ -239,14 +249,10 @@ func (a *App) SendSticker(ctx context.Context, chatID, packID, stickerID, replyT
 	if !known {
 		return nil, errUnknownChat
 	}
-	p, err := a.findSticker(ctx, packID, stickerID)
-	if err != nil {
-		return nil, err
-	}
 	o := &outgoing{chatID: chatID, self: self, group: isGroupMID(chatID), plain: true}
 	now := time.Now().UnixMilli()
 	msg := o.newMessage(contentSticker, now)
-	msg.ContentMetadata = p.metadata(stickerID)
+	msg.ContentMetadata = maps.Clone(md)
 	if replyTo != "" {
 		msg.RelatedMessageID = replyTo
 		msg.MessageRelationType = messageRelationReply

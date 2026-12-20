@@ -225,6 +225,59 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 #sticker-btn { background: transparent; color: var(--fg2); padding: 6px 8px; display: flex; align-items: center; }
 #sticker-btn:hover, #sticker-btn.active { color: var(--fg); background: var(--bg3); }
 #sticker-btn svg { width: 20px; height: 20px; }
+.chat .muted-icon { color: var(--fg2); font-size: 11px; flex: none; }
+.badge.invite { background: var(--bg3); color: var(--fg); }
+#conv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdr-btn { background: transparent; color: var(--fg2); padding: 6px 8px; display: flex; align-items: center; font-weight: 400; }
+.hdr-btn:hover { color: var(--fg); background: var(--bg3); }
+.hdr-btn svg { width: 18px; height: 18px; }
+.hdr-btn.on { color: var(--fg); }
+.hdr-btn:disabled:hover { background: transparent; color: var(--fg2); }
+#side-top { display: flex; gap: 6px; margin: 0 12px 8px; }
+#side-top #search { margin: 0; flex: 1; min-width: 0; }
+#new-chat { flex: none; padding: 6px 10px; font-size: 18px; line-height: 1; }
+.invite-card { margin: auto; text-align: center; max-width: 320px; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.invite-card .avatar { width: 64px; height: 64px; font-size: 26px; }
+.invite-card .btns { display: flex; gap: 8px; }
+.m .read { font-size: 10px; color: var(--accent); flex: none; }
+.more-btn { visibility: hidden; background: transparent; color: var(--fg2); border: 0; padding: 0 4px; font-size: 14px;
+  line-height: 1; cursor: pointer; order: -1; }
+.more-btn:hover { color: var(--fg); }
+.m:hover .more-btn, .more-btn:focus-visible { visibility: visible; }
+#msg-menu { position: fixed; z-index: 20; min-width: 150px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.2); padding: 4px; display: flex; flex-direction: column; }
+#msg-menu button { background: transparent; color: var(--fg); text-align: left; padding: 6px 10px; border-radius: 7px; font-size: 13px; }
+#msg-menu button:hover { background: var(--bg3); }
+#msg-menu button.danger { color: var(--danger); }
+#dialog { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+#dialog .box { width: min(420px, 92vw); max-height: 80vh; display: flex; flex-direction: column; gap: 8px; background: var(--bg);
+  border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.3); padding: 14px; }
+#dialog h2 { margin: 0; font-size: 15px; }
+#dialog .list { overflow-y: auto; min-height: 120px; display: flex; flex-direction: column; }
+#dialog .item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+#dialog .item:hover { background: var(--bg3); }
+#dialog .item .avatar { width: 32px; height: 32px; font-size: 14px; }
+#dialog .row2 { display: flex; gap: 6px; }
+#dialog .row2 input { flex: 1; min-width: 0; }
+#dialog .msg { font-size: 12px; color: var(--fg2); }
+#dialog .msg.error { color: var(--danger); }
+.bubble.audio { padding: 4px; background: transparent; }
+.bubble.audio audio { display: block; width: 260px; max-width: 100%; }
+.card { display: flex; flex-direction: column; gap: 3px; white-space: normal; text-align: left; min-width: 200px; max-width: 320px; }
+.card .c-kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+.card .c-title { font-weight: 600; }
+.card .c-text { font-size: 13px; opacity: .85; white-space: pre-wrap; }
+.card a.c-link, .card button.c-link { align-self: flex-start; font-size: 12px; margin-top: 4px; padding: 3px 9px; border-radius: 10px;
+  background: rgba(127,127,127,.18); color: inherit; text-decoration: none; }
+.inline-emoji { width: 1.35em; height: 1.35em; vertical-align: -0.3em; }
+.link-preview { display: flex; gap: 8px; margin-top: 3px; max-width: 340px; border-left: 3px solid var(--line); background: var(--bg2);
+  border-radius: 6px; padding: 6px 8px; color: inherit; text-decoration: none; font-size: 12px; }
+.link-preview img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; flex: none; }
+.link-preview .lp-domain { color: var(--fg2); font-size: 11px; }
+.link-preview .lp-title { font-weight: 600; }
+.link-preview .lp-text { color: var(--fg2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 40; background: rgba(0,0,0,.8); color: #fff;
+  padding: 6px 14px; border-radius: 14px; font-size: 13px; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -265,12 +318,14 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
     <div id="sidebar">
       <div id="me"><span class="dot" id="conn" title="Disconnected"></span><span class="name" id="me-name"></span>
         <button class="secondary" id="logout">Log out</button></div>
-      <input id="search" type="search" placeholder="Search chats">
+      <div id="side-top"><input id="search" type="search" placeholder="Search chats">
+        <button type="button" id="new-chat" class="secondary" title="Start a chat" aria-label="Start a chat">+</button></div>
       <div id="chats"></div>
     </div>
     <div id="conv">
       <div id="drop-overlay">Drop files to send</div>
-      <div id="conv-header" class="hidden"><div class="avatar" id="conv-avatar"></div><span id="conv-name"></span></div>
+      <div id="conv-header" class="hidden"><div class="avatar" id="conv-avatar"></div><span id="conv-name"></span>
+        <button type="button" id="mute-btn" class="hdr-btn" title="Mute notifications" aria-label="Mute notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path class="slash" d="M2 2l20 20"/></svg></button></div>
       <div id="messages"><div class="empty">Select a chat</div></div>
       <div id="send-error" class="hidden"></div>
       <div id="uploads"></div>
@@ -332,15 +387,29 @@ function linkified(text) {
 }
 
 // Message text with "@Name" mentions highlighted (offsets are UTF-16, like JS strings).
+// LINE emoji (m.emoji) are shown as pictures, with their text as alt text.
 function richText(m) {
   const text = m.text || "";
-  if (!m.mentions || !m.mentions.length) return linkified(text);
+  const ranges = [...(m.mentions || []).map((x) => ({...x, kind: "mention"})),
+    ...(m.emoji || []).map((x) => ({...x, kind: "emoji"}))].sort((a, b) => a.start - b.start);
+  if (!ranges.length) return linkified(text);
   const frag = document.createDocumentFragment();
   let last = 0;
-  for (const mn of m.mentions) {
+  for (const mn of ranges) {
     if (mn.start < last || mn.end > text.length) continue;
     frag.append(linkified(text.slice(last, mn.start)));
-    frag.append(el("span", "mention" + (mn.me && !m.from_me ? " me" : ""), text.slice(mn.start, mn.end)));
+    const part = text.slice(mn.start, mn.end);
+    if (mn.kind === "emoji") {
+      const img = new Image();
+      img.className = "inline-emoji";
+      img.alt = part;
+      img.title = part;
+      img.src = sticonSrc(mn);
+      img.onerror = () => img.replaceWith(part);
+      frag.append(img);
+    } else {
+      frag.append(el("span", "mention" + (mn.me && !m.from_me ? " me" : ""), part));
+    }
     last = mn.end;
   }
   frag.append(linkified(text.slice(last)));
@@ -491,8 +560,11 @@ function renderChats() {
     const row = el("div", "chat" + (openChat && openChat.id === c.id ? " active" : ""));
     row.append(avatarEl(c));
     const body = el("div", "body"), top = el("div", "top"), bottom = el("div", "bottom");
-    top.append(el("span", "title", c.name), el("span", "time", fmtTime(c.last_time, true)));
-    bottom.append(previewEl(c));
+    top.append(el("span", "title", c.name));
+    if (c.muted) { const mi = el("span", "muted-icon", "🔕"); mi.title = "Muted"; top.append(mi); }
+    top.append(el("span", "time", fmtTime(c.last_time, true)));
+    if (c.invited) bottom.append(el("span", "preview", "You're invited to this group"), el("span", "badge invite", "Invitation"));
+    else bottom.append(previewEl(c));
     if (c.mentioned) bottom.append(el("span", "badge at", "@"));
     if (c.unread > 0) bottom.append(el("span", "badge", c.unread > 99 ? "99+" : String(c.unread)));
     body.append(top, bottom);
@@ -502,7 +574,12 @@ function renderChats() {
   }
   if (openChat) {
     const c = chats.find((x) => x.id === openChat.id);
-    if (c) { openChat = c; $("conv-name").textContent = c.name; }
+    if (c) {
+      const wasInvited = openChat.invited;
+      openChat = c; $("conv-name").textContent = c.name;
+      updateMuteBtn();
+      if (wasInvited && !c.invited) selectChat(c.id);
+    }
   }
 }
 
@@ -522,7 +599,18 @@ async function selectChat(id) {
   $("conv-name").textContent = chat.name;
   avatarEl(chat, $("conv-avatar"));
   $("messages").replaceChildren(el("div", "empty", "Loading…"));
+  reads = {};
+  updateMuteBtn();
   renderChats();
+  if (chat.invited) {
+    $("composer").classList.add("hidden");
+    toggleStickers(false);
+    $("messages").replaceChildren(inviteCard(chat));
+    return;
+  }
+  api("/api/chats/" + encodeURIComponent(id) + "/reads").then((r) => {
+    if (openChat && openChat.id === id) { reads = r || {}; renderMessages(false); }
+  }).catch(() => {});
   try {
     const msgs = await api("/api/chats/" + encodeURIComponent(id) + "/messages");
     if (!openChat || openChat.id !== id) return;
@@ -578,6 +666,12 @@ function renderMessages(scroll) {
     if (m.call) {
       bubble = el("div", "bubble call" + (m.call.seconds ? "" : " missed"));
       bubble.append(callIcon(m.call), el("span", "", m.text));
+    } else if (m.location || m.contact || m.post) {
+      bubble = el("div", "bubble");
+      bubble.append(cardEl(m));
+    } else if (m.media && m.media.kind === "audio") {
+      bubble = el("div", "bubble audio");
+      bubble.append(audioEl(m));
     } else if (m.media && m.media.kind === "file") {
       bubble = el("div", "bubble file");
       bubble.append(fileCard(m));
@@ -590,6 +684,10 @@ function renderMessages(scroll) {
       if (m.mentions_me) bubble.classList.add("mentioned");
     }
     const side = el("div", "side");
+    if (m.from_me) {
+      const n = Object.values(reads).filter((t) => t >= m.time).length;
+      if (n) side.append(el("span", "read", openChat.group ? "Read " + n : "Read"));
+    }
     side.append(el("span", "t", fmtTime(m.time)));
     if (/^\d+$/.test(m.id)) {
       const rb = el("button", "reply-btn", "↩");
@@ -602,12 +700,19 @@ function renderMessages(scroll) {
       ab.title = "React";
       ab.setAttribute("aria-label", "React");
       ab.onclick = (e) => { e.stopPropagation(); openReactPop(m, ab); };
-      side.append(rb, ab);
+      const mb = el("button", "more-btn", "⋯");
+      mb.type = "button";
+      mb.title = "More";
+      mb.setAttribute("aria-label", "More actions");
+      mb.onclick = (e) => { e.stopPropagation(); openMsgMenu(m, mb); };
+      side.append(rb, ab, mb);
     }
     row.append(bubble, side);
     if (m.reply_to) wrap.append(quoteEl(m.reply_to));
     wrap.append(row);
     if (m.reactions && m.reactions.length) wrap.append(reactionsEl(m));
+    const link = !m.placeholder && !m.media && /https?:\/\/[^\s<>"]+/.exec(m.text || "");
+    if (link) wrap.append(linkPreviewEl(link[0].replace(/[.,;:!?)\]]+$/, "")));
     box.append(line);
   }
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
@@ -858,6 +963,17 @@ function onEvent(evt) {
     }
     break;
   }
+  case "invite":
+    if (evt.notify && "Notification" in window) {
+      try {
+        const n = new Notification(evt.chat_name || "LINE", {body: evt.text});
+        n.onclick = () => { window.focus(); selectChat(evt.chat); };
+      } catch (e) { /* notifications unavailable */ }
+    }
+    break;
+  case "read":
+    if (openChat && openChat.id === evt.chat) { reads = evt.reads || {}; renderMessages(false); }
+    break;
   case "reaction": {
     const m = openChat && openChat.id === evt.chat && messages.find((x) => x.id === evt.id);
     if (m) {
@@ -890,6 +1006,273 @@ function connectEvents() {
   };
   events.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
 }
+
+let reads = {};  // reader mid -> time they read the open chat until
+
+function toast(text) {
+  let t = $("toast");
+  if (!t) { t = el("div"); t.id = "toast"; document.body.append(t); }
+  t.textContent = text;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.remove(), 2500);
+}
+
+function showError(prefix, err) {
+  $("send-error").textContent = prefix + ": " + err.message;
+  $("send-error").classList.remove("hidden");
+}
+
+// Muting: chats muted here or in the LINE app don't notify (except mentions).
+function updateMuteBtn() {
+  const b = $("mute-btn");
+  if (!openChat) return;
+  const c = chats.find((x) => x.id === openChat.id) || openChat;
+  b.classList.toggle("on", !!c.muted);
+  b.querySelector(".slash").style.display = c.muted ? "" : "none";
+  b.disabled = !!c.muted_line;
+  b.title = c.muted_line ? "Muted in the LINE app" : c.muted ? "Unmute notifications" : "Mute notifications";
+  b.setAttribute("aria-label", b.title);
+}
+$("mute-btn").onclick = async () => {
+  if (!openChat) return;
+  const c = chats.find((x) => x.id === openChat.id) || openChat;
+  try {
+    await api("/api/chats/" + encodeURIComponent(c.id) + "/mute", {muted: !c.muted});
+    toast(c.muted ? "Notifications on" : "Muted: no notifications except mentions");
+  } catch (e) { showError("Could not change muting", e); }
+};
+
+function inviteCard(chat) {
+  const card = el("div", "invite-card");
+  card.append(avatarEl(chat), el("div", "", "You're invited to " + chat.name + "."),
+    el("div", "msg", "Join to read and send messages."));
+  const btns = el("div", "btns");
+  const join = el("button", "", "Join"), decline = el("button", "secondary", "Decline");
+  join.onclick = async () => {
+    join.disabled = decline.disabled = true;
+    try { await api("/api/chats/" + encodeURIComponent(chat.id) + "/accept", {}); }
+    catch (e) { join.disabled = decline.disabled = false; toast("Could not join: " + e.message); }
+  };
+  decline.onclick = async () => {
+    join.disabled = decline.disabled = true;
+    try {
+      await api("/api/chats/" + encodeURIComponent(chat.id) + "/decline", {});
+      openChat = null;
+      $("conv-header").classList.add("hidden");
+      $("messages").replaceChildren(el("div", "empty", "Select a chat"));
+    } catch (e) { join.disabled = decline.disabled = false; toast("Could not decline: " + e.message); }
+  };
+  btns.append(join, decline);
+  card.append(btns);
+  return card;
+}
+
+// Voice messages.
+function audioEl(m) {
+  const key = m.chat + "/" + m.id;
+  let wrap = mediaEls.get(key);
+  if (wrap) return wrap;
+  const src = "/api/media/" + encodeURIComponent(m.id);
+  wrap = el("div", "mediawrap");
+  const node = document.createElement("audio");
+  node.controls = true;
+  node.preload = "none";
+  let retried = false;
+  node.onerror = async () => {
+    if (retried) { wrap.replaceChildren(el("div", "ph", "[Voice message could not be played]")); return; }
+    retried = true;
+    try {
+      const r = await fetch(src);
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        wrap.replaceChildren(el("div", "ph", "[Voice message could not be loaded: " + (data.error || "HTTP " + r.status) + "]"));
+        return;
+      }
+      node.src = URL.createObjectURL(await r.blob());
+      node.play().catch(() => {});
+    } catch (e) { wrap.replaceChildren(el("div", "ph", "[Voice message could not be loaded: " + e.message + "]")); }
+  };
+  node.src = src;
+  wrap.append(node);
+  mediaEls.set(key, wrap);
+  return wrap;
+}
+
+// Locations, shared contacts and group posts.
+function cardEl(m) {
+  const card = el("div", "card");
+  if (m.location) {
+    const l = m.location;
+    card.append(el("div", "c-kind", "📍 Location"));
+    if (l.title) card.append(el("div", "c-title", l.title));
+    if (l.address) card.append(el("div", "c-text", l.address));
+    const a = el("a", "c-link", "Open in Maps");
+    a.href = "https://maps.apple.com/?ll=" + l.lat + "," + l.lon + "&q=" + encodeURIComponent(l.title || "Location");
+    a.target = "_blank"; a.rel = "noopener noreferrer";
+    card.append(a);
+  } else if (m.contact) {
+    card.append(el("div", "c-kind", "👤 Contact"), el("div", "c-title", m.contact.name));
+    if (m.contact.mid) {
+      const b = el("button", "c-link", "Send a message");
+      b.type = "button";
+      b.onclick = () => openChatWith(m.contact.mid);
+      card.append(b);
+    }
+  } else if (m.post) {
+    const kinds = {note: "📝 Note", album: "🖼 Album", post: "📣 Post"};
+    card.append(el("div", "c-kind", kinds[m.post.kind] || "Post"));
+    if (m.post.title) card.append(el("div", "c-title", m.post.title));
+    card.append(el("div", "c-text", m.post.text || "Open the LINE app to see it."));
+  }
+  return card;
+}
+
+// Link previews, from LINE's page info service (cached per link).
+const linkPreviews = new Map();
+function linkPreviewEl(url) {
+  const box = el("div");
+  if (!linkPreviews.has(url)) {
+    linkPreviews.set(url, api("/api/preview?url=" + encodeURIComponent(url)).catch(() => null));
+    if (linkPreviews.size > 300) linkPreviews.delete(linkPreviews.keys().next().value);
+  }
+  linkPreviews.get(url).then((p) => {
+    if (!p || !box.isConnected) return;
+    const list = $("messages");
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    const a = el("a", "link-preview");
+    a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    if (p.image) {
+      const img = new Image();
+      img.alt = "";
+      img.src = "/api/link-image?u=" + encodeURIComponent(p.image);
+      img.onerror = () => img.remove();
+      a.append(img);
+    }
+    const t = el("div");
+    t.append(el("div", "lp-domain", p.domain || ""));
+    if (p.title) t.append(el("div", "lp-title", p.title));
+    if (p.text) t.append(el("div", "lp-text", p.text));
+    a.append(t);
+    box.replaceWith(a);
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  });
+  return box;
+}
+
+// Message menu: forward, copy, unsend.
+function closeMsgMenu() { const m = $("msg-menu"); if (m) m.remove(); }
+function openMsgMenu(m, anchor) {
+  const wasFor = $("msg-menu") && $("msg-menu").dataset.id;
+  closeMsgMenu();
+  closeReactPop();
+  if (wasFor === m.id) return;
+  const menu = el("div");
+  menu.id = "msg-menu";
+  menu.dataset.id = m.id;
+  menu.onclick = (e) => e.stopPropagation();
+  const item = (label, fn, cls) => {
+    const b = el("button", cls || "", label);
+    b.type = "button";
+    b.onclick = () => { closeMsgMenu(); fn(); };
+    menu.append(b);
+  };
+  item("Reply", () => setReply(m));
+  if (!m.call && !m.post && !m.contact) item("Forward…", () => forwardDialog(m));
+  if (m.text && !m.placeholder) item("Copy text", () => navigator.clipboard.writeText(m.text).then(() => toast("Copied")).catch(() => {}));
+  if (m.from_me) item("Unsend", () => unsend(m), "danger");
+  document.body.append(menu);
+  const a = anchor.getBoundingClientRect();
+  menu.style.left = Math.min(Math.max(8, a.left - menu.offsetWidth / 2), window.innerWidth - menu.offsetWidth - 8) + "px";
+  menu.style.top = (a.bottom + 6 + menu.offsetHeight < window.innerHeight ? a.bottom + 6 : a.top - menu.offsetHeight - 6) + "px";
+}
+document.addEventListener("click", closeMsgMenu);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMsgMenu(); });
+$("messages").addEventListener("wheel", closeMsgMenu, {passive: true});
+
+async function unsend(m) {
+  if (!confirm("Unsend this message for everyone?")) return;
+  try { await api("/api/chats/" + encodeURIComponent(m.chat) + "/unsend", {message: m.id}); }
+  catch (e) { showError("Could not unsend", e); }
+}
+
+// A dialog listing chats or people to pick from.
+function closeDialog() { const d = $("dialog"); if (d) d.remove(); }
+function pickerDialog(title, items, onPick, extra) {
+  closeDialog();
+  const d = el("div");
+  d.id = "dialog";
+  d.onclick = (e) => { if (e.target === d) closeDialog(); };
+  const box = el("div", "box");
+  const search = el("input");
+  search.type = "search";
+  search.placeholder = "Search";
+  const list = el("div", "list"), msg = el("div", "msg");
+  box.append(el("h2", "", title), search);
+  if (extra) box.append(extra);
+  box.append(list, msg);
+  d.append(box);
+  document.body.append(d);
+  let all = [];
+  const render = () => {
+    const q = search.value.trim().toLowerCase();
+    list.replaceChildren();
+    for (const it of all.filter((x) => !q || x.name.toLowerCase().includes(q)).slice(0, 200)) {
+      const row = el("div", "item");
+      row.append(avatarEl(it.avatar), el("span", "", it.name));
+      row.onclick = async () => {
+        msg.className = "msg"; msg.textContent = "…";
+        try { await onPick(it); closeDialog(); }
+        catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+      };
+      list.append(row);
+    }
+    if (!list.childElementCount) list.append(el("div", "msg", all.length ? "No matches" : "Loading…"));
+  };
+  search.oninput = render;
+  d.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDialog(); });
+  Promise.resolve(items).then((x) => { all = x; render(); if (!x.length) list.replaceChildren(el("div", "msg", "Nothing here")); })
+    .catch((e) => { list.replaceChildren(el("div", "msg error", e.message)); });
+  render();
+  search.focus();
+  return {msg};
+}
+
+function forwardDialog(m) {
+  const items = chats.filter((c) => !c.invited).map((c) => ({id: c.id, name: c.name, avatar: c}));
+  pickerDialog("Forward to…", items, async (it) => {
+    await api("/api/chats/" + encodeURIComponent(m.chat) + "/forward", {message: m.id, to: it.id});
+    toast("Forwarded to " + it.name);
+  });
+}
+
+async function openChatWith(mid) {
+  try {
+    const c = await api("/api/open-chat", {mid});
+    await refreshChats();
+    selectChat(c.id);
+  } catch (e) { toast("Could not open the chat: " + e.message); }
+}
+
+$("new-chat").onclick = () => {
+  const extra = el("form", "row2");
+  const input = el("input");
+  input.placeholder = "Find someone by LINE ID";
+  const go = el("button", "secondary", "Find");
+  go.type = "submit";
+  extra.append(input, go);
+  const friends = api("/api/friends").then((list) =>
+    list.map((p) => ({id: p.mid, name: p.name, avatar: {id: p.mid, name: p.name, has_avatar: false}})));
+  const dlg = pickerDialog("Start a chat", friends, (it) => { closeDialog(); return openChatWith(it.id); }, extra);
+  extra.onsubmit = async (e) => {
+    e.preventDefault();
+    dlg.msg.className = "msg"; dlg.msg.textContent = "Searching…";
+    try {
+      const p = await api("/api/find-user", {id: input.value});
+      closeDialog();
+      openChatWith(p.mid);
+    } catch (err) { dlg.msg.className = "msg error"; dlg.msg.textContent = err.message; }
+  };
+};
 
 // Reactions: LINE allows one per person and message, one of six standard
 // ones or a LINE emoji (shown from /api/sticon).

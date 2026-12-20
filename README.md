@@ -86,12 +86,27 @@ it too if you don't want them kept.
   (the ones your LINE account owns, with a "recently used" tab); click a
   sticker to send it, also as a reply. LINE itself doesn't allow stickers as
   reactions.
+- Muting: the bell in the chat header mutes a chat's notifications here
+  (mentions of you still notify). Groups muted in the LINE apps are muted
+  here too, and show 🔕 in the chat list.
+- "Read" marks: your messages show "Read" (or "Read N" in groups) once
+  people read them. Only reads that happen while the helper runs are known.
+- Message menu (⋯ on hover): reply, forward to another chat, copy the text,
+  and unsend your own messages (LINE allows it for 24 hours).
+- Voice messages play in the chat; locations show as a card with an "Open in
+  Maps" link; shared contacts and group notes/albums show as cards.
+- LINE emoji inside text messages are shown as pictures.
+- Links get a preview (title, description and picture) from LINE's page
+  info service, as in the LINE apps.
+- Group invitations show in the chat list with Join and Decline.
+- New chats: the + next to the search box lists your friends and finds
+  people by their LINE ID.
 - Groups that nobody has sent an encrypted message to yet get a new
   encryption key automatically (as the LINE apps do).
 
-Not supported: voice messages and videos as LINE videos (they go as files),
-LINE emoji inside text messages, replying with pictures or files, creating
-chats.
+Not supported: sending voice messages, sending videos as LINE videos (they
+go as files), sending LINE emoji inside text, replying with pictures or
+files, creating groups. Forwarded pictures and videos are sent as files.
 
 ## Build
 
