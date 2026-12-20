@@ -55,6 +55,9 @@ type App struct {
 	members    map[string]cachedMembers
 	e2ee       *e2ee.Manager
 
+	// loginWG tracks the login goroutines; Close waits for them.
+	loginWG sync.WaitGroup
+
 	// refreshMu serializes access token refreshes.
 	refreshMu sync.Mutex
 
@@ -137,6 +140,7 @@ func (a *App) Subscribe() (<-chan Event, func()) { return a.hub.Subscribe() }
 // Close stops the session and saves the operation revision.
 func (a *App) Close() {
 	a.CancelLogin()
+	a.loginWG.Wait()
 	a.stopRun(true)
 }
 
