@@ -91,7 +91,8 @@ it too if you don't want them kept.
   reactions.
 - Muting: the bell in the chat header mutes a chat's notifications here
   (mentions of you still notify). Groups muted in the LINE apps are muted
-  here too, and show 🔕 in the chat list.
+  here too, and show 🔕 in the chat list and "Muted in LINE" in the header;
+  the helper can't change that setting, so unmute them in LINE on your phone.
 - "Read" marks: your messages show "Read" (or "Read N" in groups) once
   people read them. Only reads that happen while the helper runs are known.
 - Message menu (⋯ on hover): reply, forward to another chat, copy the text,

@@ -5,7 +5,8 @@
 #
 # Usage: python3 mock.py [--port N] [--html FILE]      (port 0 = pick a free one)
 # Control endpoints:
-#   GET  /ctl/config?key=val...  msgdelay, readsdelay (ms), nmsgs, links (0/1), account (A/B)
+#   GET  /ctl/config?key=val...  msgdelay, readsdelay (ms), nmsgs, links (0/1), account (A/B),
+#                                mutedline (0/1: g1 is muted in the LINE app)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
@@ -18,7 +19,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
-cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A"}
+cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0}
 state = {"logged_in": True}
 log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0}
 lock = threading.Lock()
@@ -27,7 +28,9 @@ T0 = 1766230000000
 
 def chats():
     if cfg["account"] == "A":
-        return [{"id": "g1", "name": "Group", "group": True, "last_time": T0 + 10**6, "preview": "hi"},
+        g1 = {"id": "g1", "name": "Group", "group": True, "last_time": T0 + 10**6, "preview": "hi"}
+        if cfg["mutedline"]: g1.update(muted=True, muted_line=True)
+        return [g1,
                 {"id": "u2", "name": "Ann", "last_time": T0, "preview": "ok"}]
     return [{"id": "z9", "name": "Other account chat", "last_time": T0, "preview": "B"}]
 

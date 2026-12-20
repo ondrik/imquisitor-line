@@ -233,6 +233,9 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .hdr-btn svg { width: 18px; height: 18px; }
 .hdr-btn.on { color: var(--fg); }
 .hdr-btn:disabled:hover { background: transparent; color: var(--fg2); }
+/* Muted in the LINE app: the helper can't change it, so the bell is dimmed and explains why. */
+.hdr-btn.line-muted { opacity: .45; }
+#conv-note { color: var(--fg2); font-size: 12px; margin-right: 4px; white-space: nowrap; }
 #side-top { display: flex; gap: 6px; margin: 0 12px 8px; }
 #side-top #search { margin: 0; flex: 1; min-width: 0; }
 #new-chat { flex: none; padding: 6px 10px; font-size: 18px; line-height: 1; }
@@ -325,6 +328,7 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
     <div id="conv">
       <div id="drop-overlay">Drop files to send</div>
       <div id="conv-header" class="hidden"><div class="avatar" id="conv-avatar"></div><span id="conv-name"></span>
+        <span id="conv-note" class="hidden">Muted in LINE</span>
         <button type="button" id="mute-btn" class="hdr-btn" title="Mute notifications" aria-label="Mute notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path class="slash" d="M2 2l20 20"/></svg></button></div>
       <div id="messages"><div class="empty">Select a chat</div></div>
       <div id="send-error" class="hidden"></div>
@@ -584,7 +588,7 @@ function renderChats() {
     row.append(avatarEl(c));
     const body = el("div", "body"), top = el("div", "top"), bottom = el("div", "bottom");
     top.append(el("span", "title", c.name));
-    if (c.muted) { const mi = el("span", "muted-icon", "🔕"); mi.title = "Muted"; top.append(mi); }
+    if (c.muted) { const mi = el("span", "muted-icon", "🔕"); mi.title = c.muted_line ? "Muted in the LINE app" : "Muted"; top.append(mi); }
     top.append(el("span", "time", fmtTime(c.last_time, true)));
     if (c.invited) bottom.append(el("span", "preview", "You're invited to this group"), el("span", "badge invite", "Invitation"));
     else bottom.append(previewEl(c));
@@ -1072,19 +1076,25 @@ function showError(prefix, err) {
 }
 
 // Muting: chats muted here or in the LINE app don't notify (except mentions).
+// The helper can't change LINE's own setting: for such a chat the bell is
+// dimmed, the header says so, and clicking explains where to unmute it.
+const LINE_MUTED_HINT = "Muted in the LINE app: unmute this chat in LINE on your phone to get notifications here.";
 function updateMuteBtn() {
   const b = $("mute-btn");
   if (!openChat) return;
   const c = chats.find((x) => x.id === openChat.id) || openChat;
+  const lineMuted = !!c.muted_line;
   b.classList.toggle("on", !!c.muted);
+  b.classList.toggle("line-muted", lineMuted);
   b.querySelector(".slash").style.display = c.muted ? "" : "none";
-  b.disabled = !!c.muted_line;
-  b.title = c.muted_line ? "Muted in the LINE app" : c.muted ? "Unmute notifications" : "Mute notifications";
+  b.title = lineMuted ? LINE_MUTED_HINT : c.muted ? "Unmute notifications" : "Mute notifications";
   b.setAttribute("aria-label", b.title);
+  $("conv-note").classList.toggle("hidden", !lineMuted);
 }
 $("mute-btn").onclick = async () => {
   if (!openChat) return;
   const c = chats.find((x) => x.id === openChat.id) || openChat;
+  if (c.muted_line) { toast(LINE_MUTED_HINT); return; }
   try {
     await api("/api/chats/" + encodeURIComponent(c.id) + "/mute", {muted: !c.muted});
     toast(c.muted ? "Notifications on" : "Muted: no notifications except mentions");
