@@ -72,5 +72,9 @@ jobs:
         run: |
           # Every test function that calls knownBug(t, N).
           tests=$(find . -name '*_test.go' -exec awk '/^func Test/ { match($0, /Test[A-Za-z0-9_]+/); f = substr($0, RSTART, RLENGTH) } /knownBug\(t, [0-9]+\)/ { print f }' {} + | sort -u | paste -sd'|')
+          if [ -z "$tests" ]; then
+            echo "::notice title=Known bugs::No open bugs: no test calls knownBug."
+            exit 0
+          fi
           echo "Known-bug tests: $tests"
           go test ./... -run "^($tests)\$" || echo "::notice title=Known bugs::The regression tests of open bugs fail, as expected."
