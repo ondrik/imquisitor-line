@@ -346,7 +346,6 @@ func TestGroupLeftOnOtherDeviceIsRemoved(t *testing.T) {
 
 // #10: a failed GetPageInfo (here a 503) is not cached as "no preview".
 func TestPreviewRetriedAfterFailure(t *testing.T) {
-	knownBug(t, 10)
 	var fail atomic.Bool
 	fail.Store(true)
 	f := &fakeLINE{raw: map[string]func(*http.Request) *http.Response{
@@ -372,7 +371,6 @@ func TestPreviewRetriedAfterFailure(t *testing.T) {
 // #10: errNotLoggedIn while the token is missing (reconnecting) is not cached
 // either.
 func TestPreviewRetriedAfterNotLoggedIn(t *testing.T) {
-	knownBug(t, 10)
 	f := &fakeLINE{raw: map[string]func(*http.Request) *http.Response{
 		"get": func(r *http.Request) *http.Response {
 			return jsonResp(r, 200, `{"code":0,"result":{"title":"Example","summary":"x","domain":"example.com"}}`)

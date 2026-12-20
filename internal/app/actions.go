@@ -201,8 +201,13 @@ func (a *App) Preview(ctx context.Context, rawURL string) (*LinkPreview, error) 
 				break
 			}
 		}
-	} else if err != nil && ctx.Err() != nil {
-		return nil, err
+	} else if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		// A failure (LINE unavailable, not logged in…) may be temporary:
+		// only a real "no preview" answer is cached.
+		return nil, nil
 	}
 	p.mu.Lock()
 	if p.cache == nil || len(p.cache) >= maxLinkPreviews {
