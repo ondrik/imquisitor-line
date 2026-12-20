@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -287,6 +288,10 @@ func (a *App) finishLogin(ctx context.Context, res *line.LoginResult) error {
 	}
 	if sess.Certificate == "" && old != nil {
 		sess.Certificate = old.Certificate
+	}
+	if old != nil {
+		// Same account: chats muted in the helper stay muted.
+		sess.MutedChats = slices.Clone(old.MutedChats)
 	}
 
 	if res.EncryptedKeyChain != "" && res.E2EEPublicKey != "" {
