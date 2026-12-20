@@ -71,6 +71,8 @@ type Message struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Call is set for call events; Text then describes the call.
 	Call *CallInfo `json:"call,omitempty"`
+	// Reactions are the reactions to the message, one per person.
+	Reactions []Reaction `json:"reactions,omitempty"`
 }
 
 // CallInfo describes a voice or video call shown in a chat.
@@ -87,6 +89,8 @@ const (
 	EventMessage = "message" // New message in Chat.
 	EventUnsend  = "unsend"  // Message ID in Chat was unsent.
 	EventUnread  = "unread"  // Total unread count / title changed.
+	// EventReaction: the reactions to message ID in Chat are now Reactions.
+	EventReaction = "reaction"
 )
 
 // Event is pushed to the browser over server-sent events.
@@ -100,4 +104,7 @@ type Event struct {
 	Notify   bool     `json:"notify,omitempty"`
 	Unread   int      `json:"unread,omitempty"`
 	Title    string   `json:"title,omitempty"`
+	// Reactions and Text (a notification's body) for EventReaction.
+	Reactions []Reaction `json:"reactions,omitempty"`
+	Text      string     `json:"text,omitempty"`
 }

@@ -42,6 +42,11 @@ type Backend interface {
 	Members(ctx context.Context, chatID string) ([]app.Member, error)
 	SendFile(ctx context.Context, chatID, name string, data []byte) (*app.Message, error)
 	MarkRead(ctx context.Context, chatID string) error
+	React(ctx context.Context, chatID, msgID string, choice app.ReactionChoice) error
+	Sticon(ctx context.Context, product, emoji string) ([]byte, string, error)
+	StickerPacks(ctx context.Context) ([]app.StickerPack, error)
+	StickerImage(ctx context.Context, packID, stickerID string) ([]byte, string, error)
+	SendSticker(ctx context.Context, chatID, packID, stickerID, replyTo string) (*app.Message, error)
 	Avatar(ctx context.Context, chatID string) ([]byte, string, error)
 	UserAvatar(ctx context.Context, mid string) ([]byte, string, error)
 	Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error)
@@ -88,6 +93,12 @@ func New(backend Backend, secret string, port int, log zerolog.Logger) *Server {
 	s.mux.HandleFunc("POST /api/chats/{id}/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/chats/{id}/files", s.handleSendFile)
 	s.mux.HandleFunc("POST /api/chats/{id}/read", s.handleRead)
+	s.mux.HandleFunc("POST /api/chats/{id}/react", s.handleReact)
+	s.mux.HandleFunc("POST /api/chats/{id}/sticker", s.handleSendSticker)
+	s.mux.HandleFunc("GET /api/reactions", s.handleReactionOptions)
+	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("GET /api/sticon/{product}/{emoji}", s.handleSticon)
+	s.mux.HandleFunc("GET /api/sticker/{pack}/{sticker}", s.handleStickerImage)
 	s.mux.HandleFunc("GET /api/avatar/{id}", s.handleAvatar)
 	s.mux.HandleFunc("GET /api/user-avatar/{id}", s.handleUserAvatar)
 	s.mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
@@ -295,6 +306,84 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, msg)
+}
+
+func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Message string `json:"message"`
+		app.ReactionChoice
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.backend.React(r.Context(), id, body.Message, body.ReactionChoice); err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSendSticker(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.chatID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Pack    string `json:"pack"`
+		Sticker string `json:"sticker"`
+		ReplyTo string `json:"reply_to"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	msg, err := s.backend.SendSticker(r.Context(), id, body.Pack, body.Sticker, body.ReplyTo)
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, msg)
+}
+
+func (s *Server) handleReactionOptions(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, app.ReactionOptions())
+}
+
+func (s *Server) handleStickerPacks(w http.ResponseWriter, r *http.Request) {
+	packs, err := s.backend.StickerPacks(r.Context())
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	writeJSON(w, packs)
+}
+
+func (s *Server) handleSticon(w http.ResponseWriter, r *http.Request) {
+	data, contentType, err := s.backend.Sticon(r.Context(), r.PathValue("product"), r.PathValue("emoji"))
+	s.serveImage(w, r, data, contentType, err)
+}
+
+func (s *Server) handleStickerImage(w http.ResponseWriter, r *http.Request) {
+	data, contentType, err := s.backend.StickerImage(r.Context(), r.PathValue("pack"), r.PathValue("sticker"))
+	s.serveImage(w, r, data, contentType, err)
+}
+
+// serveImage serves a sticker or emoji picture, which never changes.
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, data []byte, contentType string, err error) {
+	if errors.Is(err, app.ErrUnknownMedia) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.apiError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	_, _ = w.Write(data)
 }
 
 // maxUploadBytes caps an uploaded file; the multipart request may be a little

@@ -342,6 +342,7 @@ func (a *App) convertMessage(ctx context.Context, mgr *e2ee.Manager, msg *line.M
 	if m.FromMe {
 		m.SenderName = "You"
 	}
+	m.Reactions = a.convertReactions(msg.Reactions, self)
 	return m
 }
 
@@ -491,6 +492,13 @@ func (a *App) convertBatch(ctx context.Context, chatID string, msgs []*line.Mess
 	for _, m := range msgs {
 		if m != nil && m.From != self {
 			senders = append(senders, m.From)
+		}
+		if m != nil {
+			for _, r := range m.Reactions {
+				if r.FromUserMID != self && isUserMID(r.FromUserMID) {
+					senders = append(senders, r.FromUserMID)
+				}
+			}
 		}
 	}
 	a.ensureContacts(ctx, senders)

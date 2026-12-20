@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,10 +26,12 @@ const (
 )
 
 type fakeBackend struct {
-	mu    sync.Mutex
-	sent  []string
-	files []string
-	hub   *app.Hub
+	mu       sync.Mutex
+	sent     []string
+	files    []string
+	reacted  []string
+	stickers []string
+	hub      *app.Hub
 }
 
 func (f *fakeBackend) Status() app.Status {
@@ -59,6 +62,23 @@ func (f *fakeBackend) SendFile(_ context.Context, chat, name string, data []byte
 	return &app.Message{ID: "m3", Text: "[Image]", Placeholder: true, Media: &app.MediaInfo{Kind: "image"}}, nil
 }
 func (f *fakeBackend) MarkRead(context.Context, string) error { return nil }
+func (f *fakeBackend) React(_ context.Context, chat, msg string, c app.ReactionChoice) error {
+	f.reacted = append(f.reacted, chat+"/"+msg+"/"+strconv.Itoa(c.Type)+c.Product+c.Emoji)
+	return nil
+}
+func (f *fakeBackend) Sticon(context.Context, string, string) ([]byte, string, error) {
+	return nil, "", app.ErrUnknownMedia
+}
+func (f *fakeBackend) StickerPacks(context.Context) ([]app.StickerPack, error) {
+	return []app.StickerPack{{ID: "1", Name: "Pack", Stickers: []string{"10", "11"}}}, nil
+}
+func (f *fakeBackend) StickerImage(context.Context, string, string) ([]byte, string, error) {
+	return []byte("\x89PNG"), "image/png", nil
+}
+func (f *fakeBackend) SendSticker(_ context.Context, chat, pack, sticker, replyTo string) (*app.Message, error) {
+	f.stickers = append(f.stickers, chat+"/"+pack+"/"+sticker+"/"+replyTo)
+	return &app.Message{ID: "9", ChatID: chat, FromMe: true, Text: "[Sticker]"}, nil
+}
 func (f *fakeBackend) Members(context.Context, string) ([]app.Member, error) {
 	return []app.Member{{MID: "u2", Name: "Aiko"}}, nil
 }
@@ -458,5 +478,51 @@ func TestSendFileSizeLimit(t *testing.T) {
 	}
 	if len(fb.files) != 1 {
 		t.Errorf("backend got %d files", len(fb.files))
+	}
+}
+
+func postJSON(s *Server, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	req.Host = "127.0.0.1:29999"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1:29999")
+	req.AddCookie(cookie())
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestReactAndSticker(t *testing.T) {
+	s, fb := newTestServer()
+	if rec := postJSON(s, "/api/chats/u1_x-y%3Az/react", `{"message":"123","type":3}`); rec.Code != http.StatusOK {
+		t.Fatalf("react: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postJSON(s, "/api/chats/u1_x-y%3Az/react", `{"message":"123","product":"abc","emoji":"001"}`); rec.Code != http.StatusOK {
+		t.Fatalf("emoji react: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postJSON(s, "/api/chats/u1_x-y%3Az/sticker", `{"pack":"1","sticker":"10","reply_to":"5"}`); rec.Code != http.StatusOK {
+		t.Fatalf("sticker: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postJSON(s, "/api/chats/u2/sticker", `{"pack":"1","sticker":"10"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("sticker to unknown chat: %d", rec.Code)
+	}
+	want := []string{"u1_x-y:z/123/3", "u1_x-y:z/123/0abc001"}
+	if strings.Join(fb.reacted, ",") != strings.Join(want, ",") {
+		t.Errorf("reactions = %v, want %v", fb.reacted, want)
+	}
+	if len(fb.stickers) != 1 || fb.stickers[0] != "u1_x-y:z/1/10/5" {
+		t.Errorf("stickers = %v", fb.stickers)
+	}
+	rec := do(s, http.MethodGet, "/api/stickers", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"stickers":["10","11"]`) {
+		t.Errorf("sticker packs: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(s, http.MethodGet, "/api/reactions", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":2`) {
+		t.Errorf("reaction options: %d", rec.Code)
+	}
+	rec = do(s, http.MethodGet, "/api/sticon/a/b", "127.0.0.1:29999", func(r *http.Request) { r.AddCookie(cookie()) })
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown sticon: %d", rec.Code)
 	}
 }

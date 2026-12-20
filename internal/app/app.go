@@ -70,6 +70,8 @@ type App struct {
 
 	media *mediaStore
 
+	stickers stickerPacks
+
 	flowMu     sync.Mutex
 	mediaFlows map[string]mediaFlow
 }
@@ -318,6 +320,9 @@ func (a *App) resetChats() {
 	a.peerKeys = make(map[string]peerKey)
 	a.noE2EEGroups = nil
 	a.keyMu.Unlock()
+	a.stickers.mu.Lock()
+	a.stickers.packs = nil
+	a.stickers.mu.Unlock()
 	a.unread.Reset(nil)
 	a.publishChats()
 	a.publishUnread()

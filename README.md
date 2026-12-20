@@ -78,11 +78,20 @@ it too if you don't want them kept.
 - Mentions: type `@` in a group to pick a member (or All); mentions of you
   are highlighted, notified as "… mentioned you" and marked with `@` in the
   chat list.
+- Reactions: reactions show under each message (hover a chip to see who
+  reacted). Hover a message and click ☺ to react with one of LINE's six
+  reactions or a LINE emoji; click your own reaction to remove it. Reactions
+  to your messages are notified.
+- Stickers: the sticker button next to the paperclip opens your sticker packs
+  (the ones your LINE account owns, with a "recently used" tab); click a
+  sticker to send it, also as a reply. LINE itself doesn't allow stickers as
+  reactions.
 - Groups that nobody has sent an encrypted message to yet get a new
   encryption key automatically (as the LINE apps do).
 
-Not supported: sending stickers, voice messages and videos as LINE videos
-(they go as files), reactions, replying with pictures or files, creating chats.
+Not supported: voice messages and videos as LINE videos (they go as files),
+LINE emoji inside text messages, replying with pictures or files, creating
+chats.
 
 ## Build
 

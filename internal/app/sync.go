@@ -344,6 +344,8 @@ func (a *App) handleOperation(ctx context.Context, r *run, mgr *e2ee.Manager, op
 		a.removeMessage(op.Param1, op.Param2)
 	case opChatUpdate, opChatUpdate2:
 		r.bg.Go(func() { a.refreshChat(r.ctx, op.Param1) })
+	case opReactionSelf, opReactionOther:
+		a.handleReactionOp(ctx, op)
 	}
 }
 

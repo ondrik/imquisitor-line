@@ -187,6 +187,44 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .upload progress { width: 90px; flex: none; accent-color: var(--accent); }
 .upload.failed { color: var(--danger); }
 .upload button { padding: 0 6px; background: transparent; color: inherit; font-size: 15px; line-height: 1; }
+.reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.react-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; line-height: 1; padding: 3px 7px;
+  border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); color: var(--fg); }
+.react-chip.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.react-chip img { width: 18px; height: 18px; }
+.react-chip .n { font-size: 11px; color: var(--fg2); }
+.react-btn { visibility: hidden; background: transparent; color: var(--fg2); border: 0; padding: 0 4px; font-size: 14px;
+  line-height: 1; cursor: pointer; order: -1; }
+.react-btn:hover { color: var(--fg); }
+.m:hover .react-btn, .react-btn:focus-visible { visibility: visible; }
+#react-pop { position: fixed; z-index: 20; width: 304px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.2); padding: 6px; }
+#react-pop .std { display: flex; justify-content: space-between; }
+#react-pop button { background: transparent; padding: 3px; border-radius: 8px; line-height: 1; }
+#react-pop button:hover, #react-pop button.mine { background: var(--bg3); }
+#react-pop .std button { font-size: 24px; padding: 4px 6px; }
+#react-pop .more { display: grid; grid-template-columns: repeat(8, 1fr); grid-auto-rows: 32px; align-content: start;
+  gap: 2px; height: 176px; overflow-y: auto;
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+#react-pop .more img { width: 26px; height: 26px; display: block; }
+#react-pop .hint { font-size: 12px; color: var(--fg2); padding: 6px; }
+#sticker-panel { margin: 0 12px 4px; height: 268px; display: flex; flex-direction: column; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+#sticker-panel.hidden { display: none; }
+.sp-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px; border-bottom: 1px solid var(--line); flex: none; }
+.sp-tabs button { flex: none; padding: 3px; background: transparent; border-radius: 7px; line-height: 0; color: var(--fg2); }
+.sp-tabs button.active { background: var(--bg3); }
+.sp-tabs img, .sp-tabs .recent { width: 30px; height: 30px; object-fit: contain; display: flex; align-items: center;
+  justify-content: center; font-size: 18px; line-height: 1; }
+.sp-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  grid-auto-rows: 76px; gap: 4px; padding: 6px; }
+.sp-grid button { background: transparent; padding: 4px; border-radius: 8px; line-height: 0; }
+.sp-grid button:hover { background: var(--bg3); }
+.sp-grid img { width: 100%; height: 100%; object-fit: contain; }
+.sp-msg { padding: 14px; color: var(--fg2); font-size: 13px; }
+#sticker-btn { background: transparent; color: var(--fg2); padding: 6px 8px; display: flex; align-items: center; }
+#sticker-btn:hover, #sticker-btn.active { color: var(--fg); background: var(--bg3); }
+#sticker-btn svg { width: 20px; height: 20px; }
 </style>
 </head>
 <body>
@@ -241,8 +279,10 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
         <button type="button" id="reply-cancel" title="Cancel the reply (Esc)" aria-label="Cancel the reply">✕</button>
       </div>
       <div id="mention-list" class="hidden" role="listbox"></div>
+      <div id="sticker-panel" class="hidden"><div class="sp-tabs" role="tablist"></div><div class="sp-grid"></div></div>
       <form id="composer" class="hidden">
         <button type="button" id="attach" title="Send files or pictures" aria-label="Send files or pictures"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+        <button type="button" id="sticker-btn" title="Send a sticker" aria-label="Send a sticker" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c.8 0 1.5.1 2.2.3"/><path d="M15 3.3V7a2 2 0 0 0 2 2h3.7"/><path d="M14.2 3.3 20.7 9.8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></svg></button>
         <input type="file" id="file-input" multiple class="hidden">
         <textarea id="text" rows="1" placeholder="Message"></textarea>
         <button type="submit" id="send">Send</button>
@@ -557,11 +597,17 @@ function renderMessages(scroll) {
       rb.title = "Reply";
       rb.setAttribute("aria-label", "Reply");
       rb.onclick = () => setReply(m);
-      side.append(rb);
+      const ab = el("button", "react-btn", "☺");
+      ab.type = "button";
+      ab.title = "React";
+      ab.setAttribute("aria-label", "React");
+      ab.onclick = (e) => { e.stopPropagation(); openReactPop(m, ab); };
+      side.append(rb, ab);
     }
     row.append(bubble, side);
     if (m.reply_to) wrap.append(quoteEl(m.reply_to));
     wrap.append(row);
+    if (m.reactions && m.reactions.length) wrap.append(reactionsEl(m));
     box.append(line);
   }
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
@@ -812,6 +858,20 @@ function onEvent(evt) {
     }
     break;
   }
+  case "reaction": {
+    const m = openChat && openChat.id === evt.chat && messages.find((x) => x.id === evt.id);
+    if (m) {
+      m.reactions = evt.reactions || [];
+      renderMessages(false);
+    }
+    if (evt.notify && !chatVisible(evt.chat) && "Notification" in window) {
+      try {
+        const n = new Notification(evt.chat_name || "LINE", {body: evt.text});
+        n.onclick = () => { window.focus(); selectChat(evt.chat); };
+      } catch (e) { /* notifications unavailable */ }
+    }
+    break;
+  }
   case "unsend":
     if (openChat && openChat.id === evt.chat) {
       messages = messages.filter((x) => x.id !== evt.id);
@@ -830,6 +890,211 @@ function connectEvents() {
   };
   events.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
 }
+
+// Reactions: LINE allows one per person and message, one of six standard
+// ones or a LINE emoji (shown from /api/sticon).
+const STD_REACTIONS = {2: "👍", 3: "❤️", 4: "😆", 5: "😮", 6: "😢", 7: "😡"};
+let reactionOpts = null;  // Promise of the LINE emoji options
+function reactKey(r) { return r.type ? "t" + r.type : "e" + r.product + "/" + r.emoji; }
+function sticonSrc(r) { return "/api/sticon/" + encodeURIComponent(r.product) + "/" + encodeURIComponent(r.emoji); }
+function reactionIcon(r, alt) {
+  if (r.type) return el("span", "", STD_REACTIONS[r.type] || "?");
+  const img = new Image();
+  img.src = sticonSrc(r);
+  img.alt = alt || "LINE emoji";
+  return img;
+}
+
+function reactionsEl(m) {
+  const groups = new Map();
+  for (const r of m.reactions) {
+    const k = reactKey(r);
+    if (!groups.has(k)) groups.set(k, {r, names: [], mine: false});
+    const g = groups.get(k);
+    g.names.push(r.name || "Someone");
+    if (r.me) g.mine = true;
+  }
+  const box = el("div", "reacts");
+  for (const g of groups.values()) {
+    const chip = el("button", "react-chip" + (g.mine ? " mine" : ""));
+    chip.type = "button";
+    chip.append(reactionIcon(g.r));
+    if (g.names.length > 1) chip.append(el("span", "n", String(g.names.length)));
+    chip.title = g.names.join(", ") + (g.mine ? " (click to remove yours)" : " (click to react the same)");
+    const choice = g.r.type ? {type: g.r.type} : {product: g.r.product, emoji: g.r.emoji};
+    chip.onclick = () => react(m, g.mine ? {} : choice);
+    box.append(chip);
+  }
+  return box;
+}
+
+async function react(m, choice) {
+  const chat = openChat && openChat.id;
+  if (!chat) return;
+  closeReactPop();
+  $("send-error").classList.add("hidden");
+  try {
+    await api("/api/chats/" + encodeURIComponent(chat) + "/react", Object.assign({message: m.id}, choice));
+  } catch (err) {
+    $("send-error").textContent = "Reaction not sent: " + err.message;
+    $("send-error").classList.remove("hidden");
+  }
+}
+
+function closeReactPop() {
+  const pop = $("react-pop");
+  if (pop) pop.remove();
+}
+
+function openReactPop(m, anchor) {
+  const wasOpenFor = $("react-pop") && $("react-pop").dataset.id;
+  closeReactPop();
+  if (wasOpenFor === m.id) return;
+  const mine = (m.reactions || []).find((r) => r.me);
+  const myKey = mine ? reactKey(mine) : "";
+  const pop = el("div");
+  pop.id = "react-pop";
+  pop.dataset.id = m.id;
+  pop.onclick = (e) => e.stopPropagation();
+  const choose = (choice) => react(m, reactKey(choice) === myKey ? {} : choice);
+  const std = el("div", "std");
+  for (const t of [2, 3, 4, 5, 6, 7]) {
+    const b = el("button", reactKey({type: t}) === myKey ? "mine" : "", STD_REACTIONS[t]);
+    b.type = "button";
+    b.onclick = () => choose({type: t});
+    std.append(b);
+  }
+  const more = el("div", "more");
+  more.append(el("div", "hint", "Loading LINE emoji…"));
+  pop.append(std, more);
+  document.body.append(pop);
+  const a = anchor.getBoundingClientRect();
+  const left = Math.min(Math.max(8, a.left - pop.offsetWidth / 2), window.innerWidth - pop.offsetWidth - 8);
+  const top = a.top - pop.offsetHeight - 6 > 8 ? a.top - pop.offsetHeight - 6 : a.bottom + 6;
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+  if (!reactionOpts) reactionOpts = api("/api/reactions").catch((e) => { reactionOpts = null; throw e; });
+  reactionOpts.then((opts) => {
+    more.replaceChildren();
+    for (const o of opts.filter((o) => o.product)) {
+      const b = el("button", reactKey(o) === myKey ? "mine" : "");
+      b.type = "button";
+      b.title = o.alt;
+      const img = reactionIcon(o, o.alt);
+      img.loading = "lazy";
+      img.onerror = () => b.remove();
+      b.append(img);
+      b.onclick = () => choose({product: o.product, emoji: o.emoji});
+      more.append(b);
+    }
+  }).catch((e) => { more.replaceChildren(el("div", "hint", "LINE emoji unavailable: " + e.message)); });
+}
+document.addEventListener("click", closeReactPop);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeReactPop(); });
+$("messages").addEventListener("wheel", closeReactPop, {passive: true});
+
+// Stickers: a panel with the user's sticker packs above the composer.
+let stickerPacks = null;  // Promise of [{id, name, stickers}]
+let stickerTab = null;
+const RECENT_KEY = "imql-recent-stickers";
+function recentStickers() {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").filter((x) => x && x.pack && x.sticker); }
+  catch (e) { return []; }
+}
+function rememberSticker(pack, sticker) {
+  const list = [{pack, sticker}, ...recentStickers().filter((x) => x.pack !== pack || x.sticker !== sticker)].slice(0, 24);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) { /* ignore */ }
+}
+function stickerSrc(pack, sticker) {
+  return "/api/sticker/" + encodeURIComponent(pack) + "/" + encodeURIComponent(sticker);
+}
+
+function toggleStickers(show) {
+  const panel = $("sticker-panel");
+  show = show === undefined ? panel.classList.contains("hidden") : show;
+  panel.classList.toggle("hidden", !show);
+  $("sticker-btn").classList.toggle("active", show);
+  $("sticker-btn").setAttribute("aria-expanded", String(show));
+  if (show) renderStickerPanel();
+}
+
+async function renderStickerPanel() {
+  const tabs = document.querySelector("#sticker-panel .sp-tabs"), grid = document.querySelector("#sticker-panel .sp-grid");
+  if (!stickerPacks) stickerPacks = api("/api/stickers").catch((e) => { stickerPacks = null; throw e; });
+  let packs;
+  try {
+    if (!tabs.childElementCount) grid.replaceChildren(el("div", "sp-msg", "Loading your stickers…"));
+    packs = await stickerPacks;
+  } catch (e) {
+    tabs.replaceChildren();
+    grid.replaceChildren(el("div", "sp-msg", "Could not load your stickers: " + e.message));
+    return;
+  }
+  const recent = recentStickers();
+  if (!packs.length && !recent.length) {
+    tabs.replaceChildren();
+    grid.replaceChildren(el("div", "sp-msg", "You have no sticker packs. Stickers you get in the LINE app show up here."));
+    return;
+  }
+  if (!stickerTab || (stickerTab === "recent" ? !recent.length : !packs.some((p) => p.id === stickerTab))) {
+    stickerTab = recent.length ? "recent" : packs[0].id;
+  }
+  tabs.replaceChildren();
+  const tab = (id, title, icon) => {
+    const b = el("button", id === stickerTab ? "active" : "");
+    b.type = "button";
+    b.title = title;
+    b.setAttribute("role", "tab");
+    b.append(icon);
+    b.onclick = () => { stickerTab = id; renderStickerPanel(); };
+    tabs.append(b);
+  };
+  if (recent.length) tab("recent", "Recently used", el("span", "recent", "🕘"));
+  for (const p of packs) {
+    const img = new Image();
+    img.alt = p.name;
+    img.loading = "lazy";
+    img.src = stickerSrc(p.id, p.stickers[0]);
+    tab(p.id, p.name, img);
+  }
+  const items = stickerTab === "recent" ? recent
+    : packs.find((p) => p.id === stickerTab).stickers.map((s) => ({pack: stickerTab, sticker: s}));
+  grid.replaceChildren();
+  for (const it of items) {
+    const b = el("button");
+    b.type = "button";
+    b.title = "Send this sticker";
+    const img = new Image();
+    img.alt = "Sticker";
+    img.loading = "lazy";
+    img.src = stickerSrc(it.pack, it.sticker);
+    img.onerror = () => b.remove();
+    b.append(img);
+    b.onclick = () => sendSticker(it.pack, it.sticker);
+    grid.append(b);
+  }
+  grid.scrollTop = 0;
+}
+
+async function sendSticker(pack, sticker) {
+  if (!openChat) return;
+  const id = openChat.id;
+  $("send-error").classList.add("hidden");
+  try {
+    const body = {pack, sticker};
+    if (replyTarget && replyTarget.chat === id) body.reply_to = replyTarget.id;
+    const m = await api("/api/chats/" + encodeURIComponent(id) + "/sticker", body);
+    if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
+    rememberSticker(pack, sticker);
+    if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
+      messages.push(m); renderMessages(true);
+    }
+  } catch (err) {
+    $("send-error").textContent = "Sticker not sent: " + err.message;
+    $("send-error").classList.remove("hidden");
+  }
+}
+$("sticker-btn").onclick = () => toggleStickers();
 
 // Replies: the message being replied to, shown above the composer.
 let replyTarget = null;
@@ -1187,6 +1452,7 @@ $("text").onkeydown = (e) => {
     if (e.key === "Escape") { e.preventDefault(); closeMentionPick(); return; }
   }
   if (e.key === "Escape" && replyTarget) { e.preventDefault(); clearReply(); return; }
+  if (e.key === "Escape" && !$("sticker-panel").classList.contains("hidden")) { e.preventDefault(); toggleStickers(false); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 };
 window.addEventListener("focus", () => markRead());
