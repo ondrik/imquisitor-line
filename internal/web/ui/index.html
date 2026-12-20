@@ -479,8 +479,31 @@ function callIcon(call) {
 
 function setTitle(title) { if (title && document.title !== title) document.title = title; }
 
+// Forget the open chat and everything cached for the account, after logging
+// out here or being logged out (the next login may be another account).
+function resetSession() {
+  openChat = null; messages = []; reads = {};
+  older = {more: false, loading: false};
+  clearReply(); pendingMentions = []; closeMentionPick();
+  $("conv-header").classList.add("hidden");
+  $("composer").classList.add("hidden");
+  toggleStickers(false);
+  $("messages").replaceChildren(el("div", "empty", "Select a chat"));
+  stickerPacks = null; reactionOpts = null;
+  membersCache.clear(); senderAvatars.clear(); linkPreviews.clear();
+  for (const w of mediaEls.values()) {
+    const v = w.querySelector && w.querySelector("[src^='blob:']");
+    if (v) URL.revokeObjectURL(v.src);
+  }
+  mediaEls.clear();
+  uploads.length = 0; renderUploads();
+  try { localStorage.removeItem(RECENT_KEY); } catch (e) { /* ignore */ }
+}
+
 async function refreshState() {
+  const was = status && status.logged_in;
   status = await api("/api/state");
+  if (was && !status.logged_in) resetSession();
   setTitle(status.title);
   renderState();
   if (status.logged_in) await refreshChats();
@@ -1792,7 +1815,7 @@ $("email-form").onsubmit = (e) => {
 $("login-cancel").onclick = () => loginAction(() => api("/api/login/cancel", {}));
 $("logout").onclick = () => {
   if (!confirm("Log out of LINE?")) return;
-  openChat = null; messages = [];
+  resetSession();
   loginAction(() => api("/api/logout", {}));
 };
 $("search").oninput = renderChats;
