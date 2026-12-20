@@ -336,8 +336,18 @@ func (a *App) handleOperation(ctx context.Context, r *run, mgr *e2ee.Manager, op
 		}
 		a.ingest(ctx, r, mgr, msg, op.Type)
 	case opSendChatChecked:
-		// The user read the chat, here or on another device.
-		if a.unread.Clear(op.Param1) {
+		// The user read the chat, here or on another device. A replayed read
+		// of an older message (when resuming a saved revision) must not
+		// clear messages that came after it.
+		a.mu.Lock()
+		stale := false
+		if chat := a.chats[op.Param1]; chat != nil && op.Param2 != "" && chat.lastMsgID != "" && op.Param2 != chat.lastMsgID {
+			if t, err := op.CreatedTime.Int64(); err == nil && t > 0 && t < chat.LastTime {
+				stale = true
+			}
+		}
+		a.mu.Unlock()
+		if !stale && a.unread.Clear(op.Param1) {
 			a.publishUnread()
 			a.publishChats()
 		}
