@@ -400,6 +400,13 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 	if chat.loaded {
 		return slices.Clone(chat.messages), nil
 	}
+	// Messages that arrived while the page was being fetched.
+	for _, m := range chat.pending {
+		if !containsMessage(out, m.ID) {
+			out = appendMessage(out, m)
+		}
+	}
+	chat.pending = nil
 	chat.loaded, chat.messages = true, out
 	// LINE may return fewer messages than asked for even when there are
 	// older ones, so only an empty answer means the chat has no history.

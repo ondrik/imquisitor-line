@@ -21,7 +21,6 @@ import (
 // #1: a message ingested while Messages() is fetching the first page of a
 // chat must be in the cache once the fetch completes.
 func TestMessageDuringFirstLoadIsKept(t *testing.T) {
-	knownBug(t, 1)
 	started, release := make(chan struct{}), make(chan struct{})
 	f := &fakeLINE{handlers: map[string]func([]byte) any{
 		"getRecentMessagesV2": func([]byte) any {

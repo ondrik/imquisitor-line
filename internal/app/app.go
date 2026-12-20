@@ -91,6 +91,9 @@ type chatEntry struct {
 	// fetched so far; noMore is set once the start of the chat is reached.
 	older  *line.MessageIDWrapper
 	noMore bool
+	// pending holds live messages that arrived while the chat was not
+	// loaded; Messages merges them into the first page it fetches.
+	pending []Message
 }
 
 type contact struct {
