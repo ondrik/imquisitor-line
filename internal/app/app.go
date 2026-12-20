@@ -54,6 +54,10 @@ type App struct {
 	contacts   map[string]contact
 	members    map[string]cachedMembers
 	e2ee       *e2ee.Manager
+	// ingestSeq counts live changes to chats (messages received or sent),
+	// so that a chat list reload can tell which chats changed after it
+	// started.
+	ingestSeq int64
 
 	// loginWG tracks the login goroutines; Close waits for them.
 	loginWG sync.WaitGroup
@@ -94,6 +98,8 @@ type chatEntry struct {
 	// pending holds live messages that arrived while the chat was not
 	// loaded; Messages merges them into the first page it fetches.
 	pending []Message
+	// seq is the ingestSeq of the chat's last live message.
+	seq int64
 }
 
 type contact struct {
