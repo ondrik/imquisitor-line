@@ -123,6 +123,9 @@ CI (GitHub Actions) runs `go vet`, `go test` and checks that it builds for
 macOS and Linux. No binaries are published: build it yourself or use the
 Homebrew formula.
 
+For development notes (code layout, how the parts work, releasing), see
+[AGENTS.md](AGENTS.md).
+
 ## Run it without IMquisitor's help
 
 ```sh
