@@ -999,12 +999,29 @@ function onEvent(evt) {
   }
 }
 
+// After the event stream reconnects, fetch what may have been missed in the
+// open chat and merge it, keeping the loaded history, the scroll position,
+// the reply target and picked mentions (selectChat would reset them).
+async function resyncOpenChat() {
+  const id = openChat.id;
+  if (openChat.invited) return;
+  const [msgs, r] = await Promise.all([
+    api("/api/chats/" + encodeURIComponent(id) + "/messages"),
+    api("/api/chats/" + encodeURIComponent(id) + "/reads").catch(() => null)]);
+  if (!openChat || openChat.id !== id) return;
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  for (const m of msgs) byId.set(m.id, m);
+  messages = [...byId.values()].sort((a, b) => a.time - b.time);
+  if (r) reads = r;
+  renderMessagesKeepingPosition();
+}
+
 let events = null;
 function connectEvents() {
   if (events) events.close();
   events = new EventSource("/api/events");
   events.onopen = () => {
-    refreshState().then(() => { if (openChat) selectChat(openChat.id); }).catch(() => {});
+    refreshState().then(() => { if (openChat) return resyncOpenChat(); }).catch(() => {});
   };
   events.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
 }

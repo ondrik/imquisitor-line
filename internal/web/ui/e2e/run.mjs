@@ -15,7 +15,6 @@ import {scenarios} from "./scenarios.mjs";
 
 // Scenario -> open issue it reproduces. Remove an entry when the bug is fixed.
 const KNOWN_BUGS = {
-  reconnect: 13,
   logout: 14,
   remotelogout: 14,
   previews: 15,
