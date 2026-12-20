@@ -31,7 +31,6 @@ func (h *mediaBackend) Media(context.Context, string, bool) ([]byte, string, err
 // #11: sender-controlled HTML, SVG or XML must not be served inline on the
 // helper's origin without a sandbox CSP or Content-Disposition: attachment.
 func TestMediaNotServedAsActiveContent(t *testing.T) {
-	knownBug(t, 11)
 	for _, c := range []struct{ data, mime string }{
 		{"<script>fetch('/api/chats')</script>", "text/html; charset=utf-8"},
 		{`<svg xmlns="http://www.w3.org/2000/svg"><script>fetch('/api/chats')</script></svg>`, "image/svg+xml"},
