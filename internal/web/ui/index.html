@@ -2136,9 +2136,14 @@ function pickSuggest(i) {
   insertEmoji(item);
 }
 
+// Whether a key event belongs to an IME composition. WebKit (Safari, and the
+// WKWebView of IMquisitor) sends the Enter that confirms a conversion after
+// compositionend, with isComposing false but keyCode 229.
+function composing(e) { return e.isComposing || e.keyCode === 229; }
+
 // Keys for the strip; returns true if the key was used.
 function suggestKey(e) {
-  if (!suggest || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return false;
+  if (!suggest || composing(e) || e.altKey || e.ctrlKey || e.metaKey) return false;
   const n = suggest.items.length;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     suggest.index = suggest.index < 0 ? (e.key === "ArrowDown" ? 0 : n - 1)
@@ -2574,7 +2579,7 @@ window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault()
 window.addEventListener("drop", (e) => { if (hasFiles(e)) e.preventDefault(); });
 $("reply-cancel").onclick = () => { clearReply(); $("text").focus(); };
 $("text").onkeydown = (e) => {
-  if (mentionPick && !e.isComposing) {
+  if (mentionPick && !composing(e)) {
     const n = mentionPick.items.length;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -2589,7 +2594,7 @@ $("text").onkeydown = (e) => {
   if (e.key === "Escape" && emojiPanelOpen()) { e.preventDefault(); toggleEmoji(false); return; }
   if (e.key === "Escape" && replyTarget) { e.preventDefault(); clearReply(); return; }
   if (e.key === "Escape" && !$("sticker-panel").classList.contains("hidden")) { e.preventDefault(); toggleStickers(false); return; }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
+  if (e.key === "Enter" && !e.shiftKey && !composing(e)) { e.preventDefault(); $("composer").requestSubmit(); }
 };
 window.addEventListener("focus", () => markRead());
 document.addEventListener("visibilitychange", () => markRead());
