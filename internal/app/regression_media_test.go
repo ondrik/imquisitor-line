@@ -8,8 +8,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"image"
+	"image/color"
+	"image/gif"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -131,5 +135,79 @@ func TestDecryptMediaAcceptsVideoChunkMAC(t *testing.T) {
 	video := append(append([]byte(nil), body...), mac.Sum(nil)...)
 	if got, err := decryptMedia(video, km); err != nil || !bytes.Equal(got, plain) {
 		t.Errorf("video with chunk-hash MAC: err %v", err)
+	}
+}
+
+// #47: a small GIF made of many large, uniform frames must not make
+// prepareAttachment allocate gigabytes just to learn that it is animated.
+func TestPrepareAttachmentGIFBomb(t *testing.T) {
+	const side, frames = 8000, 30 // 64 MP per frame: passes the 100 MP check
+	pal := color.Palette{color.Black, color.White}
+	frame := image.NewPaletted(image.Rect(0, 0, side, side), pal) // all zeros
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, &gif.GIF{Image: []*image.Paletted{frame}, Delay: []int{10},
+		Config: image.Config{ColorModel: pal, Width: side, Height: side}}); err != nil {
+		t.Fatal(err)
+	}
+	// Repeat the frame (graphic control extension and image) instead of
+	// encoding it 30 times: header, screen descriptor, 2-color table = 19 bytes.
+	one := buf.Bytes()
+	data := append([]byte(nil), one[:19]...)
+	for range frames {
+		data = append(data, one[19:len(one)-1]...)
+	}
+	data = append(data, 0x3B)
+	frame, buf = nil, bytes.Buffer{}
+	runtime.GC()
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	att := prepareAttachment("bomb.gif", data)
+	runtime.ReadMemStats(&after)
+
+	allocated := (after.TotalAlloc - before.TotalAlloc) >> 20
+	t.Logf("GIF size %d KB, sent as image=%v animated=%v, allocated %d MB",
+		len(data)>>10, att.contentType == contentImage, att.animated, allocated)
+	if allocated > 256 {
+		t.Fatalf("prepareAttachment allocated %d MB for a %d KB GIF", allocated, len(data)>>10)
+	}
+	if !att.animated {
+		t.Error("a 30-frame GIF is not marked animated")
+	}
+}
+
+func TestGIFAnimated(t *testing.T) {
+	pal := color.Palette{color.Black, color.White}
+	enc := func(frames int, local bool) []byte {
+		g := &gif.GIF{}
+		for range frames {
+			img := image.NewPaletted(image.Rect(0, 0, 3, 2), pal)
+			img.Pix[1] = 1
+			g.Image = append(g.Image, img)
+			g.Delay = append(g.Delay, 5)
+		}
+		if !local {
+			g.Config = image.Config{ColorModel: pal, Width: 3, Height: 2}
+		}
+		var buf bytes.Buffer
+		if err := gif.EncodeAll(&buf, g); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	for _, c := range []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"one frame", enc(1, false), false},
+		{"two frames", enc(2, false), true},
+		{"local palettes", enc(3, true), true},
+		{"not a GIF", []byte("\x89PNG\r\n\x1a\n"), false},
+		{"truncated", enc(2, false)[:20], false},
+	} {
+		if got := gifAnimated(c.data); got != c.want {
+			t.Errorf("%s: gifAnimated = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

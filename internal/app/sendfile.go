@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -87,13 +86,66 @@ func prepareAttachment(name string, data []byte) *attachment {
 	img.width, img.height = cfg.Width, cfg.Height
 	img.ext = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif"}[img.mime]
 	if img.mime == "image/gif" {
-		g, err := gif.DecodeAll(bytes.NewReader(img.data))
-		img.animated = err == nil && len(g.Image) > 1
+		img.animated = gifAnimated(img.data)
 	}
 	if img.name == "" {
 		img.name = "image." + img.ext
 	}
 	return img
+}
+
+// gifAnimated reports whether a GIF has more than one frame. It walks the
+// block structure and counts image descriptors without decoding any pixels
+// (gif.DecodeAll would decode every frame: a small GIF of many large uniform
+// frames decodes to gigabytes). A malformed GIF counts as not animated.
+func gifAnimated(data []byte) bool {
+	if len(data) < 13 || (string(data[:6]) != "GIF87a" && string(data[:6]) != "GIF89a") {
+		return false
+	}
+	pos := 13 // header (6) and logical screen descriptor (7)
+	if flags := data[10]; flags&0x80 != 0 {
+		pos += 3 << ((flags & 7) + 1) // global color table
+	}
+	// skipSubBlocks skips data sub-blocks up to the block terminator.
+	skipSubBlocks := func() bool {
+		for pos < len(data) {
+			n := int(data[pos])
+			pos += 1 + n
+			if n == 0 {
+				return true
+			}
+		}
+		return false
+	}
+	frames := 0
+	for pos < len(data) {
+		switch data[pos] {
+		case 0x21: // extension: introducer, label, sub-blocks
+			pos += 2
+			if !skipSubBlocks() {
+				return false
+			}
+		case 0x2C: // image descriptor
+			if pos+10 > len(data) {
+				return false
+			}
+			flags := data[pos+9]
+			pos += 10
+			if flags&0x80 != 0 {
+				pos += 3 << ((flags & 7) + 1) // local color table
+			}
+			pos++ // LZW minimum code size
+			if !skipSubBlocks() {
+				return false
+			}
+			if frames++; frames > 1 {
+				return true
+			}
+		default: // trailer (0x3B) or garbage
+			return false
+		}
+	}
+	return false
 }
 
 // reencodeWebP converts a (still) WebP picture to PNG when it has
