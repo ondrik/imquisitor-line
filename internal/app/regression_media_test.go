@@ -5,18 +5,22 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/gif"
 	"io"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/hkdf"
 
@@ -244,5 +248,117 @@ func TestOBSTokenReusedAcrossDownloads(t *testing.T) {
 	}
 	if n := tokens.Load(); n != 2 {
 		t.Errorf("after the access token changed: %d token RPCs, want 2", n)
+	}
+}
+
+// countingZeros reads size zero bytes and counts what was read.
+type countingZeros struct {
+	left int64
+	read *atomic.Int64
+}
+
+func (z *countingZeros) Read(p []byte) (int, error) {
+	if z.left <= 0 {
+		return 0, io.EOF
+	}
+	p = p[:min(int64(len(p)), z.left)]
+	clear(p)
+	z.left -= int64(len(p))
+	z.read.Add(int64(len(p)))
+	return len(p), nil
+}
+
+// setupBigVideo registers video 777 (announcing announced bytes, if > 0)
+// whose download is size bytes long.
+func setupBigVideo(t *testing.T, size, announced int64) (*App, *atomic.Int32, *atomic.Int64) {
+	var read atomic.Int64
+	n := installOBSFake(t, &fakeLINE{}, func(*http.Request) io.Reader { return &countingZeros{size, &read} })
+	a := newLoggedInApp(t)
+	md := map[string]string{}
+	if announced > 0 {
+		md["FILE_SIZE"] = strconv.FormatInt(announced, 10)
+	}
+	a.mediaInfoFor(&line.Message{ID: "777", ContentType: contentVideo, ContentMetadata: md}, "")
+	return a, n, &read
+}
+
+// #60: a 300 MB video is over the 100 MB limit: it is refused without reading
+// the whole body, both when its size is announced and when it isn't.
+func TestOversizedMediaReadFully(t *testing.T) {
+	for _, announced := range []int64{300 << 20, 0} {
+		a, _, read := setupBigVideo(t, 300<<20, announced)
+		_, _, err := a.Media(t.Context(), "777", false)
+		t.Logf("announced %d: err=%v, bytes read=%d MB", announced, err, read.Load()>>20)
+		if err == nil || !strings.Contains(err.Error(), "too large") {
+			t.Fatalf("announced %d: expected too-large error, got %v", announced, err)
+		}
+		if read.Load() > 101<<20 {
+			t.Errorf("announced %d: read %d MB before rejecting a file over the 100 MB limit", announced, read.Load()>>20)
+		}
+	}
+}
+
+// #60: a 60 MB video is allowed, but <video> fetches it with several Range
+// requests; each must not download it from LINE again.
+func TestMidSizeVideoRedownloadedPerRequest(t *testing.T) {
+	a, n, _ := setupBigVideo(t, 60<<20, 60<<20)
+	for range 3 {
+		if _, _, err := a.Media(t.Context(), "777", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Errorf("3 Media calls for the same 60 MB video made %d full downloads, want 1", n.Load())
+	}
+}
+
+// #60: concurrent requests for the same media share one download, and a
+// request that gives up doesn't cancel it for the others.
+func TestConcurrentMediaRequestsShareDownload(t *testing.T) {
+	release := make(chan struct{})
+	n := installOBSFake(t, &fakeLINE{}, func(*http.Request) io.Reader {
+		<-release
+		return strings.NewReader("\x89PNG\r\n\x1a\n....")
+	})
+	a := newLoggedInApp(t)
+	a.mediaInfoFor(&line.Message{ID: "801", ContentType: contentImage, ContentMetadata: map[string]string{}}, "")
+
+	gone, cancel := context.WithCancel(t.Context())
+	errs := make(chan error, 4)
+	for i := range 4 {
+		ctx := t.Context()
+		if i == 0 {
+			ctx = gone
+		}
+		go func() { _, _, err := a.Media(ctx, "801", false); errs <- err }()
+	}
+	waitFor(t, func() bool {
+		a.media.mu.Lock()
+		defer a.media.mu.Unlock()
+		f := a.media.flights["801"]
+		return f != nil && f.waiters == 4
+	})
+	cancel()
+	if err := <-errs; !errors.Is(err, context.Canceled) {
+		t.Errorf("the request that gave up: %v", err)
+	}
+	close(release)
+	for range 3 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Errorf("4 concurrent requests made %d downloads, want 1", n.Load())
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
