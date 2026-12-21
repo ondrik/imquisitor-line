@@ -36,6 +36,8 @@ var uiFiles embed.FS
 type Backend interface {
 	Status() app.Status
 	Chats() []app.Chat
+	// HasChat reports whether id is in the chat list (cheaper than Chats).
+	HasChat(id string) bool
 	Messages(ctx context.Context, chatID string) ([]app.Message, error)
 	OlderMessages(ctx context.Context, chatID string) ([]app.Message, bool, error)
 	Send(ctx context.Context, chatID, text, replyTo string, mentions []app.Mention, emoji []app.InlineEmoji) (*app.Message, error)
@@ -242,12 +244,8 @@ func (s *Server) chatID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
 	// Only chats from the chat list are accepted; LINE IDs aren't always
 	// plain alphanumeric MIDs.
-	if id != "" && len(id) <= 256 {
-		for _, c := range s.backend.Chats() {
-			if c.ID == id {
-				return id, true
-			}
-		}
+	if id != "" && len(id) <= 256 && s.backend.HasChat(id) {
+		return id, true
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotFound)
@@ -480,11 +478,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	known := false
-	for _, c := range s.backend.Chats() {
-		known = known || c.ID == body.To
-	}
-	if !known {
+	if !s.backend.HasChat(body.To) {
 		jsonError(w, http.StatusNotFound, "unknown chat")
 		return
 	}
