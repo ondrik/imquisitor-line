@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -325,6 +326,7 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 	if len(data) > maxMediaItemBytes {
 		return nil, "", fmt.Errorf("%s is too large (%d MB)", ref.kind, len(data)>>20)
 	}
+	cache := true
 	if ref.encrypted {
 		var errs []error
 		var plain []byte
@@ -333,6 +335,14 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 				break
 			}
 			errs = append(errs, err)
+		}
+		if plain == nil && len(errs) > 0 && !slices.ContainsFunc(errs, func(e error) bool { return !errors.Is(e, errMediaMAC) }) {
+			// No key matches the HMAC. In case LINE MACs some media in a
+			// way not known here, serve what the first key decrypts as
+			// before, but don't cache it, so a retry downloads it again.
+			a.log.Warn().Str("kind", ref.kind).Msg("Encrypted media failed the HMAC check with every key; serving it unverified")
+			plain, err = decryptMediaMAC(data, ref.keys[0], false)
+			cache = false
 		}
 		if plain == nil {
 			return nil, "", fmt.Errorf("decrypt %s: %w", ref.kind, errors.Join(errs...))
@@ -343,7 +353,9 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 		(strings.HasPrefix(sniffed, "video/") && !preview)) {
 		mime = sniffed
 	}
-	a.media.store(key, cachedMedia{data: data, mime: mime})
+	if cache {
+		a.media.store(key, cachedMedia{data: data, mime: mime})
+	}
 	return data, mime, nil
 }
 
@@ -380,10 +392,21 @@ func mediaKeys(body string, md map[string]string) (keys []string, encrypted bool
 	return keys, true, nil
 }
 
+// errMediaMAC means the HMAC of encrypted media doesn't match: the key is
+// wrong or the data is damaged.
+var errMediaMAC = errors.New("encrypted media: HMAC mismatch (wrong key or damaged data)")
+
 // decryptMedia decrypts LINE E2EE media: HKDF-SHA256(keyMaterial,
 // info "FileEncryption") gives encKey(32) | macKey(32) | nonce(12); the data
-// is AES-256-CTR followed by a 32-byte HMAC.
+// is AES-256-CTR followed by a 32-byte HMAC-SHA256 (macKey), which is checked
+// first. Pictures, files and voice messages MAC the ciphertext; videos MAC
+// the SHA-256 hashes of its 128 KB chunks (the connector's encryptVideoData),
+// so either is accepted.
 func decryptMedia(data []byte, keyMaterialB64 string) ([]byte, error) {
+	return decryptMediaMAC(data, keyMaterialB64, true)
+}
+
+func decryptMediaMAC(data []byte, keyMaterialB64 string, verify bool) ([]byte, error) {
 	km, err := base64.StdEncoding.DecodeString(keyMaterialB64)
 	if err != nil {
 		return nil, fmt.Errorf("key material: %w", err)
@@ -395,15 +418,37 @@ func decryptMedia(data []byte, keyMaterialB64 string) ([]byte, error) {
 	if len(data) < 32 {
 		return nil, errors.New("encrypted media too short")
 	}
+	body, tag := data[:len(data)-32], data[len(data)-32:]
+	if verify && !mediaMACValid(body, tag, derived[32:64]) {
+		return nil, errMediaMAC
+	}
 	block, err := aes.NewCipher(derived[:32])
 	if err != nil {
 		return nil, err
 	}
 	counter := make([]byte, 16)
 	copy(counter, derived[64:76])
-	out := make([]byte, len(data)-32)
-	cipher.NewCTR(block, counter).XORKeyStream(out, data[:len(data)-32])
+	out := make([]byte, len(body))
+	cipher.NewCTR(block, counter).XORKeyStream(out, body)
 	return out, nil
+}
+
+// mediaChunkSize is the chunk size of the video MAC (generateChunkHashes in
+// the connector).
+const mediaChunkSize = 128 << 10
+
+func mediaMACValid(body, tag, macKey []byte) bool {
+	mac := hmac.New(sha256.New, macKey)
+	mac.Write(body)
+	if hmac.Equal(mac.Sum(nil), tag) {
+		return true
+	}
+	mac.Reset()
+	for i := 0; i < len(body); i += mediaChunkSize {
+		h := sha256.Sum256(body[i:min(i+mediaChunkSize, len(body))])
+		mac.Write(h[:])
+	}
+	return hmac.Equal(mac.Sum(nil), tag)
 }
 
 func mediaCategory(md map[string]string) string {
