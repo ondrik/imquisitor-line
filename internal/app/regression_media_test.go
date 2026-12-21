@@ -362,3 +362,44 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// #58: the media of a loaded chat, which Messages() serves from memory
+// without registering it again, must stay downloadable after
+// maxMediaRefs newer media messages were seen elsewhere.
+func TestMediaOfCachedChatSurvivesRefEviction(t *testing.T) {
+	a := newReactionTestApp(t)
+	sticker := func(id string) *line.Message {
+		return &line.Message{ID: id, ContentType: contentSticker,
+			ContentMetadata: map[string]string{"STKPKGID": "1", "STKID": "123", "STKVER": "1"}}
+	}
+	// Chat c1 is loaded once; its messages stay in chat.messages and
+	// Messages() keeps serving them from there. A1's picture is cached, A2's
+	// isn't (yet, or not any more).
+	for _, id := range []string{"A1", "A2"} {
+		info := a.mediaInfoFor(sticker(id), "")
+		a.chats["c1"].messages = append(a.chats["c1"].messages, Message{ID: id, ChatID: "c1", Media: info})
+	}
+	a.media.store("A1", cachedMedia{data: []byte("png"), mime: "image/png"})
+
+	// Later media traffic in other chats (history pages, live messages).
+	for i := range maxMediaRefs {
+		a.mediaInfoFor(sticker(strconv.Itoa(i)), "")
+	}
+
+	msgs, _ := a.Messages(t.Context(), "c1")
+	if msgs[len(msgs)-1].Media == nil {
+		t.Fatal("setup: message lost its media info")
+	}
+	if _, _, err := a.Media(t.Context(), "A1", false); err != nil {
+		t.Errorf("Media(A1) for a message still shown in chat c1: %v (its bytes are still cached)", err)
+	}
+	if a.media.ref("A2") == nil {
+		t.Error("the media ref of A2, still shown in chat c1, was evicted")
+	}
+	a.media.mu.Lock()
+	n := len(a.media.refs)
+	a.media.mu.Unlock()
+	if n > maxMediaRefs {
+		t.Errorf("%d media refs kept, want at most %d", n, maxMediaRefs)
+	}
+}
