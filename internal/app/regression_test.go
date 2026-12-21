@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -792,5 +793,70 @@ func TestOlderSkipsAlreadyCachedPage(t *testing.T) {
 	}
 	if len(older) == 0 || !hasMore || older[len(older)-1].ID != "199" {
 		t.Errorf("Load earlier returned %d messages, hasMore=%v; want the ones up to 199 and more to come", len(older), hasMore)
+	}
+}
+
+// #56: two overlapping "Load earlier messages" requests for one chat must
+// not put the same page into the cache twice.
+func TestConcurrentOlderMessagesNoDuplicates(t *testing.T) {
+	var history []line.Message
+	for id := 1000; id < 1300; id++ {
+		history = append(history, lineText(strconv.Itoa(id), "u2", "c1", int64(id)))
+	}
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	pages := olderPages(history, 1000)
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getRecentMessagesV2": func([]byte) any { return history[len(history)-recentMessages:] },
+		"getPreviousMessagesV2WithRequest": func(body []byte) any {
+			if calls.Add(1) <= 2 {
+				arrived.Done()
+				<-release // hold both requests until both have been sent
+			}
+			return pages(body)
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.chats["c1"] = &chatEntry{Chat: Chat{ID: "c1", Name: "Group", Group: true}}
+	ctx := t.Context()
+	if _, err := a.Messages(ctx, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, _, err := a.OlderMessages(ctx, "c1"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	arrived.Wait()
+	close(release)
+	wg.Wait()
+
+	msgs, _ := a.Messages(ctx, "c1") // served from the cache
+	count := map[string]int{}
+	dups := 0
+	for _, m := range msgs {
+		count[m.ID]++
+		if count[m.ID] == 2 {
+			dups++
+		}
+	}
+	if dups > 0 || len(msgs) != 100 {
+		t.Errorf("cached %d messages (want 100), %d IDs appear more than once", len(msgs), dups)
+	}
+	// The next page continues behind the cached ones.
+	older, _, err := a.OlderMessages(ctx, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(older) == 0 || older[len(older)-1].ID != "1199" {
+		t.Errorf("next Load earlier returned %d messages, want the ones up to 1199", len(older))
 	}
 }

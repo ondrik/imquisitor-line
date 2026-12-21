@@ -744,6 +744,13 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 	if chat == nil {
 		return out, false, nil
 	}
+	if !chat.loaded || chat.older == nil || *chat.older != start {
+		// Another request for this chat (a second client, or the UI after
+		// switching chats) moved the cursor meanwhile, or the cache was
+		// trimmed: don't add this page to the cache a second time or
+		// behind a gap.
+		return out, !noMore, nil
+	}
 	if end != start {
 		chat.older = &end
 	}
