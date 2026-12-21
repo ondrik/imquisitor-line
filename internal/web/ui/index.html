@@ -683,6 +683,7 @@ async function selectChat(id, reload) {
   $("conv-header").classList.remove("hidden");
   $("composer").classList.remove("hidden");
   $("send-error").classList.add("hidden");
+  updateSendBtn();
   renderUploads();
   $("conv-name").textContent = chat.name;
   avatarEl(chat, $("conv-avatar"));
@@ -2342,33 +2343,53 @@ function showDraft(d) {
   closeMentionPick(); hideSuggest(); autosize();
 }
 
+// One draft after the other (the reply target of the later one wins).
+function joinDrafts(a, b) {
+  if (!b || (!b.text && !b.reply)) return a;
+  return {text: [a.text, b.text].filter(Boolean).join("\n"),
+    mentions: a.mentions.concat(b.mentions.filter((p) => !a.mentions.some((q) => q.name === p.name && q.mid === p.mid))),
+    emoji: a.emoji.concat(b.emoji), reply: b.reply || a.reply};
+}
+
+// Chats with a text message on its way: one at a time per chat, so a second
+// Enter can't send it again and messages go out in order.
+const sendingTo = new Set();
+function updateSendBtn() { $("send").disabled = !!openChat && sendingTo.has(openChat.id); }
+
+// The draft leaves the composer when the send starts, so whatever is typed
+// meanwhile, here or in another chat, stays. If the send fails, the draft
+// goes back to its chat, before anything typed since.
 async function send(e) {
   e.preventDefault();
-  const input = $("text"), text = input.value;
-  if (!openChat || !text.trim()) return;
-  const id = openChat.id;
-  $("send").disabled = true;
+  if (!openChat || !$("text").value.trim() || sendingTo.has(openChat.id)) return;
+  const id = openChat.id, name = openChat.name;
+  const d = takeDraft();
+  const body = {text: d.text};
+  if (d.reply && d.reply.chat === id) body.reply_to = d.reply.id;
+  const mentions = mentionsIn(d.text, d.mentions);
+  if (mentions.length) body.mentions = mentions;
+  const emoji = emojiIn(d.text, mentions, d.emoji);
+  if (emoji.length) body.emoji = emoji;
+  sendingTo.add(id); updateSendBtn();
   $("send-error").classList.add("hidden");
   try {
-    const body = {text};
-    if (replyTarget && replyTarget.chat === id) body.reply_to = replyTarget.id;
-    const mentions = mentionsIn(text);
-    if (mentions.length) body.mentions = mentions;
-    const emoji = emojiIn(text, mentions);
-    if (emoji.length) body.emoji = emoji;
     const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", body);
-    input.value = ""; autosize(); hideSuggest();
-    pendingMentions = []; pendingEmoji = [];
-    if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
       messages.push(m); renderMessages(true);
     }
   } catch (err) {
-    $("send-error").textContent = "Not sent: " + err.message;
-    $("send-error").classList.remove("hidden");
+    if (openChat && openChat.id === id) {
+      showDraft(joinDrafts(d, takeDraft()));
+      $("send-error").textContent = "Not sent: " + err.message;
+      $("send-error").classList.remove("hidden");
+    } else if (openChat) {  // (not after a logout)
+      drafts.set(id, joinDrafts(d, drafts.get(id)));
+      toast("Not sent to " + name + ": " + err.message + ". The text is back in its draft.");
+    }
   } finally {
-    $("send").disabled = false;
-    input.focus();
+    sendingTo.delete(id); updateSendBtn();
+    const a = document.activeElement;
+    if (openChat && openChat.id === id && (!a || a === document.body || a === $("send"))) $("text").focus();
   }
 }
 

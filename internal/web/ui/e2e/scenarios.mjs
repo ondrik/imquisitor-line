@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -105,6 +105,114 @@ export const scenarios = {
       t.expect(posts.length === 1 && posts[0].path === "/api/chats/g1/send" && posts[0].body.text === "hello there", `one POST /api/chats/g1/send {"text":"hello there"} (got ${JSON.stringify(posts)})`);
       t.expect((await p.ev("document.getElementById('text').value")) === "", "draft is cleared");
       t.expect((await p.ev(TEXT)).includes("hello there"), "the sent message is shown");
+    } finally { await p.close(); }
+  },
+
+  // #48: pressing Enter again while a slow send is in flight must not send
+  // the same message twice.
+  async doublesend(t) {
+    await reset(t, "senddelay=800");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("hello");
+      await p.enter();
+      await sleep(100);
+      await p.enter();
+      await sleep(1500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 1, `one send (got ${JSON.stringify(posts.map((x) => x.body))})`);
+    } finally { await p.close(); }
+  },
+
+  // #49: text typed while a send is in flight survives the send's response.
+  async typeafter(t) {
+    await reset(t, "senddelay=800");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("hello");
+      await p.enter();
+      await sleep(100);
+      await p.type(" second thought");
+      await sleep(1200);
+      const v = await p.ev("document.getElementById('text').value");
+      t.expect(v.includes("second thought"), `text typed during the send is kept (got ${JSON.stringify(v)})`);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 1 && posts[0].body.text === "hello", `only "hello" was sent (got ${JSON.stringify(posts.map((x) => x.body))})`);
+    } finally { await p.close(); }
+  },
+
+  // #49: a draft written in another chat while a send is in flight survives.
+  async switchchat(t) {
+    await reset(t, "senddelay=800");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("hello g1");
+      await p.enter();
+      await sleep(100);
+      await p.ev("selectChat('u2')");
+      await p.ev("const i = document.getElementById('text'); i.focus(); i.select(); 1");
+      await p.type("private note for Ann");
+      t.need((await p.ev("document.getElementById('text').value")) === "private note for Ann", "draft typed in u2");
+      await sleep(1200);
+      const v = await p.ev("document.getElementById('text').value");
+      t.expect(v === "private note for Ann", `u2 draft is kept after the g1 send returns (got ${JSON.stringify(v)})`);
+    } finally { await p.close(); }
+  },
+
+  // #49: a send that fails puts the draft back, with its mention and reply
+  // target, so it can be sent again.
+  async sendfail(t) {
+    await reset(t, "sendfail=1");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev(`document.querySelector('.m[data-id="1"] .reply-btn').click(); 1`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("@An");
+      await sleep(300);
+      t.need(await p.ev(visible("mention-list")), "mention list opens on @An");
+      await p.enter();
+      await p.type("look");
+      await p.enter();
+      await sleep(500);
+      t.need((await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send")).length === 1, "one failed send");
+      t.expect(await p.ev(visible("send-error")), "the error is shown");
+      const st = await p.ev("({draft: document.getElementById('text').value, mentions: pendingMentions.length, reply: replyTarget && replyTarget.id})");
+      t.expect(st.draft === "@Ann look" && st.mentions === 1 && st.reply === "1", `the draft is back with its mention and reply (got ${JSON.stringify(st)})`);
+      await t.ctl("/ctl/config?sendfail=0");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      const b = posts[1]?.body || {};
+      t.expect(posts.length === 2 && b.text === "@Ann look" && b.reply_to === "1" && b.mentions?.length === 1,
+        `sent again as a reply with the mention (got ${JSON.stringify(posts.map((x) => x.body))})`);
+    } finally { await p.close(); }
+  },
+
+  // #49: a send that fails after the user went to another chat puts the
+  // draft back into its own chat, not into the open one.
+  async sendfailaway(t) {
+    await reset(t, "sendfail=1&senddelay=600");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("for the group");
+      await p.enter();
+      await sleep(100);
+      await p.ev("selectChat('u2')");
+      await sleep(1000);
+      t.expect((await p.ev("document.getElementById('text').value")) === "", "Ann's composer stays empty");
+      t.expect(/Not sent to Group/.test(await p.ev("(document.getElementById('toast') || {}).textContent || ''")), "a toast says the group's message was not sent");
+      await p.ev("selectChat('g1')");
+      const v = await p.ev("document.getElementById('text').value");
+      t.expect(v === "for the group", `the group's draft is back (got ${JSON.stringify(v)})`);
     } finally { await p.close(); }
   },
 
