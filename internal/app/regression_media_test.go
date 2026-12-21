@@ -31,8 +31,8 @@ func hkdfReader(km []byte) io.Reader {
 	return hkdf.New(sha256.New, km, nil, []byte("FileEncryption"))
 }
 
-// obsFake answers OBS object_info and downloads (body returns the object for
-// a request) and passes every other request on to the fake LINE RPCs.
+// obsFake answers OBS object_info, downloads and uploads (body returns the
+// object for a request, nil for a server error) and passes every other request on to the fake LINE RPCs.
 type obsFake struct {
 	rpc       *fakeLINE
 	body      func(r *http.Request) io.Reader
@@ -45,8 +45,12 @@ func (o obsFake) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if strings.Contains(r.URL.Path, "/r/") {
 		o.downloads.Add(1)
+		body := o.body(r)
+		if body == nil {
+			return jsonResp(r, 500, `{}`), nil
+		}
 		return &http.Response{StatusCode: 200, Header: http.Header{},
-			Body: io.NopCloser(o.body(r)), Request: r}, nil
+			Body: io.NopCloser(body), Request: r}, nil
 	}
 	return o.rpc.RoundTrip(r)
 }
@@ -401,5 +405,103 @@ func TestMediaOfCachedChatSurvivesRefEviction(t *testing.T) {
 	a.media.mu.Unlock()
 	if n > maxMediaRefs {
 		t.Errorf("%d media refs kept, want at most %d", n, maxMediaRefs)
+	}
+}
+
+// throttled is a fake network that accepts a request body at a steady rate
+// (chunk bytes every tick) and answers 200 once the whole body has arrived.
+// With stallAfter > 0 it stops reading after that many bytes.
+type throttled struct {
+	chunk      int
+	tick       time.Duration
+	stallAfter int
+}
+
+func (th throttled) RoundTrip(req *http.Request) (*http.Response, error) {
+	buf := make([]byte, th.chunk)
+	read := 0
+	for {
+		if th.stallAfter > 0 && read >= th.stallAfter {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(th.tick):
+		}
+		n, err := io.ReadFull(req.Body, buf)
+		read += n
+		if err != nil {
+			break
+		}
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+}
+
+func setUploadIdleTimeout(t *testing.T, d time.Duration) {
+	old := obsUploadIdleTimeout
+	obsUploadIdleTimeout = d
+	t.Cleanup(func() { obsUploadIdleTimeout = old })
+}
+
+// #62: an upload that keeps making progress must not be cut off by a total
+// deadline (a 50 MB file on a 1 Mbit/s uplink takes 7 minutes; here time is
+// scaled down: a 200 ms idle timeout and a 1.2 s upload).
+func TestOBSUploadOnSlowUplink(t *testing.T) {
+	setUploadIdleTimeout(t, 200*time.Millisecond)
+	old := http.DefaultTransport
+	http.DefaultTransport = throttled{chunk: 1000, tick: 20 * time.Millisecond}
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	c := uploadClient(line.NewClient("")).OBSClient
+	start := time.Now()
+	resp, err := c.Post("https://obs.line-apps.com/r/talk/m/1", "application/octet-stream",
+		bytes.NewReader(make([]byte, 60_000)))
+	if err != nil {
+		t.Fatalf("upload failed after %s although bytes kept flowing: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	resp.Body.Close()
+}
+
+// #62: an upload that stops making progress is aborted.
+func TestOBSUploadStalled(t *testing.T) {
+	setUploadIdleTimeout(t, 200*time.Millisecond)
+	c := line.NewClient("")
+	c.OBSClient = &http.Client{Transport: throttled{chunk: 1000, tick: time.Millisecond, stallAfter: 5000}}
+	start := time.Now()
+	_, err := uploadClient(c).OBSClient.Post("https://obs.line-apps.com/r/talk/m/1", "application/octet-stream",
+		bytes.NewReader(make([]byte, 60_000)))
+	if !errors.Is(err, errUploadStalled) {
+		t.Fatalf("stalled upload: err = %v, want %v", err, errUploadStalled)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("stalled upload aborted after %s", d)
+	}
+}
+
+// #62: when the upload of a plain attachment fails after its message was
+// sent, the message is unsent, so the recipient isn't left with an empty
+// attachment.
+func TestFailedPlainUploadUnsendsMessage(t *testing.T) {
+	var unsent atomic.Value
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"sendMessage": func([]byte) any { return map[string]any{"id": "555", "createdTime": 1766230000000} },
+		"unsendMessage": func(body []byte) any {
+			unsent.Store(string(body))
+			return map[string]any{}
+		},
+	}}
+	installOBSFake(t, f, func(*http.Request) io.Reader { return nil }) // OBS fails
+	a := newLoggedInApp(t)
+	_, err := a.SendFile(t.Context(), "c1", "notes.txt", []byte("hello"))
+	if err == nil {
+		t.Fatal("SendFile succeeded although the upload failed")
+	}
+	if b, _ := unsent.Load().(string); !strings.Contains(b, `"555"`) {
+		t.Errorf("message 555 was not unsent after its upload failed (err %v)", err)
+	}
+	if !strings.Contains(err.Error(), "unsent") {
+		t.Errorf("error doesn't tell the message was unsent: %v", err)
 	}
 }
