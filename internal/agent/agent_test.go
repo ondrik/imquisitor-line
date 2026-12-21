@@ -46,3 +46,11 @@ func TestStablePath(t *testing.T) {
 		}
 	}
 }
+
+// #65: launchd runs the agent from "/", so a relative log path would point
+// elsewhere; Install refuses it (on every OS, before touching launchd).
+func TestInstallRejectsRelativeLogPath(t *testing.T) {
+	if _, err := Install([]string{"-data", "/abs"}, "line-data/imquisitor-line.log"); err == nil || !strings.Contains(err.Error(), "not absolute") {
+		t.Errorf("Install with a relative log path: %v", err)
+	}
+}
