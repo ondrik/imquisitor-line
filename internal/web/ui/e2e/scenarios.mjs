@@ -562,6 +562,40 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // #51: a new message in the open, focused chat is marked read even when
+  // the chat is muted (the helper sends notify:false for muted chats).
+  async mutedread(t) {
+    await reset(t, "mutedline=1");
+    const p = await t.launch();
+    try {
+      await p.ev("document.hasFocus = () => true; 1");
+      await p.ev("selectChat('g1')");
+      await sleep(600);
+      await t.ctl("/ctl/reset");
+      await t.ctl("/ctl/push", {...liveMessage("10", "muted live message"), notify: false});
+      await sleep(800);
+      t.need((await p.ev(TEXT)).includes("muted live message"), "the new message is shown in the open chat");
+      const reads = (await t.ctl("/ctl/log")).posts.filter((x) => x.path === "/api/chats/g1/read");
+      t.expect(reads.length === 1, `the open muted chat is marked read (got ${reads.length} read POSTs)`);
+    } finally { await p.close(); }
+  },
+
+  // Control for #51: same, with notify:true (an unmuted chat).
+  async unmutedread(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("document.hasFocus = () => true; 1");
+      await p.ev("selectChat('g1')");
+      await sleep(600);
+      await t.ctl("/ctl/reset");
+      await t.ctl("/ctl/push", {...liveMessage("10", "live message"), notify: true});
+      await sleep(800);
+      const reads = (await t.ctl("/ctl/log")).posts.filter((x) => x.path === "/api/chats/g1/read");
+      t.expect(reads.length === 1, `the open chat is marked read (got ${reads.length} read POSTs)`);
+    } finally { await p.close(); }
+  },
+
   // Control: a live message in the open, loaded chat is shown.
   async livemessage(t) {
     await reset(t);
