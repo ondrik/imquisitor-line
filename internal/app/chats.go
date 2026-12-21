@@ -114,7 +114,7 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		}
 	}
 	a.ensureContacts(ctx, users)
-	a.fillChatInfo(ctx, entries)
+	filled := a.fillChatInfo(ctx, entries)
 
 	a.mu.Lock()
 	// A run that was cancelled meanwhile (LINE ended the session, logout, a
@@ -155,6 +155,14 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		}
 	}
 	for id, e := range entries {
+		if old := a.chats[id]; old != e {
+			if !filled[id] && old != nil && old.Name != "" && old.Name != "…" {
+				// LINE didn't answer for this chat (a transient error): keep
+				// what was known instead of "Group" with no picture, unmuted.
+				e.Name, e.picture, e.MutedInLINE = old.Name, old.picture, old.MutedInLINE
+			}
+			setDefaultName(e)
+		}
 		if old := a.chats[id]; old != nil && old != e && counts[id] > 0 {
 			// An unread @mention stays marked while the chat is unread.
 			e.Mentioned = e.Mentioned || old.Mentioned
@@ -218,16 +226,22 @@ func (a *App) loadPreviews(ctx context.Context, mgr *e2ee.Manager, boxes []line.
 	a.publishChats()
 }
 
-// fillChatInfo sets names and pictures of chat entries.
-func (a *App) fillChatInfo(ctx context.Context, entries map[string]*chatEntry) {
+// fillChatInfo sets names, pictures and LINE mute state of chat entries and
+// returns the IDs of those it could fill; the others (LINE didn't answer)
+// are left unchanged, see setDefaultName.
+func (a *App) fillChatInfo(ctx context.Context, entries map[string]*chatEntry) map[string]bool {
+	filled := make(map[string]bool, len(entries))
 	var groups, rooms []string
 	for id, e := range entries {
 		switch {
 		case isUserMID(id):
 			a.mu.Lock()
-			c := a.contacts[id]
+			c, ok := a.contacts[id]
 			a.mu.Unlock()
-			e.Name, e.picture = c.name, c.picture
+			if ok {
+				e.Name, e.picture = c.name, c.picture
+				filled[id] = true
+			}
 		case strings.HasPrefix(strings.ToLower(id), "c"):
 			groups = append(groups, id)
 		case strings.HasPrefix(strings.ToLower(id), "r"):
@@ -245,6 +259,7 @@ func (a *App) fillChatInfo(ctx context.Context, entries map[string]*chatEntry) {
 		for _, chat := range res.Chats {
 			if e := entries[chat.ChatMid]; e != nil {
 				e.Name, e.picture, e.MutedInLINE = chat.ChatName, chat.PicturePath, chat.NotificationDisabled
+				filled[chat.ChatMid] = true
 			}
 		}
 	}
@@ -269,28 +284,32 @@ func (a *App) fillChatInfo(ctx context.Context, entries map[string]*chatEntry) {
 			names = append(names, a.contactName(mid))
 		}
 		entries[id].Name = strings.Join(names, ", ")
+		filled[id] = true
 	}
-	for _, e := range entries {
-		if e.Name == "" {
-			if e.Group {
-				e.Name = "Group"
-			} else {
-				e.Name = "Unknown user"
-			}
-		}
+	return filled
+}
+
+// setDefaultName names a chat whose name is unknown.
+func setDefaultName(e *chatEntry) {
+	if e.Name != "" && e.Name != "…" {
+		return
+	}
+	if e.Group {
+		e.Name = "Group"
+	} else {
+		e.Name = "Unknown user"
 	}
 }
 
-// refreshChat refetches the name and picture of one chat.
+// refreshChat refetches the name, picture and LINE mute state of one chat.
+// If LINE doesn't answer, the chat keeps what it had.
 func (a *App) refreshChat(ctx context.Context, chatID string) {
 	if isUserMID(chatID) {
-		a.mu.Lock()
-		delete(a.contacts, chatID)
-		a.mu.Unlock()
-		a.ensureContacts(ctx, []string{chatID})
+		// Refetch even if cached; a failure keeps the cached contact.
+		a.fetchContacts(ctx, []string{chatID})
 	}
 	tmp := &chatEntry{Chat: Chat{ID: chatID, Group: isGroupMID(chatID)}}
-	a.fillChatInfo(ctx, map[string]*chatEntry{chatID: tmp})
+	filled := a.fillChatInfo(ctx, map[string]*chatEntry{chatID: tmp})[chatID]
 	a.mu.Lock()
 	if ctx.Err() != nil {
 		// The run ended meanwhile; this chat list may be a new session's.
@@ -298,7 +317,10 @@ func (a *App) refreshChat(ctx context.Context, chatID string) {
 		return
 	}
 	if e := a.chats[chatID]; e != nil {
-		e.Name, e.picture, e.MutedInLINE = tmp.Name, tmp.picture, tmp.MutedInLINE
+		if filled {
+			e.Name, e.picture, e.MutedInLINE = tmp.Name, tmp.picture, tmp.MutedInLINE
+		}
+		setDefaultName(e)
 	}
 	a.mu.Unlock()
 	a.publishChats()
@@ -306,15 +328,27 @@ func (a *App) refreshChat(ctx context.Context, chatID string) {
 
 // ensureContacts fetches names and pictures of users not seen yet.
 func (a *App) ensureContacts(ctx context.Context, mids []string) {
-	self := a.selfMid()
 	a.mu.Lock()
 	var pending []string
 	for _, mid := range mids {
-		if _, ok := a.contacts[mid]; !ok && isUserMID(mid) && mid != self && !slices.Contains(pending, mid) {
+		if _, ok := a.contacts[mid]; !ok && !slices.Contains(pending, mid) {
 			pending = append(pending, mid)
 		}
 	}
 	a.mu.Unlock()
+	a.fetchContacts(ctx, pending)
+}
+
+// fetchContacts fetches names and pictures of users (except the user) from
+// LINE; on an error the cached ones are kept.
+func (a *App) fetchContacts(ctx context.Context, mids []string) {
+	self := a.selfMid()
+	var pending []string
+	for _, mid := range mids {
+		if isUserMID(mid) && mid != self && !slices.Contains(pending, mid) {
+			pending = append(pending, mid)
+		}
+	}
 	for batch := range slices.Chunk(pending, contactFetchBatchSize) {
 		res, err := callResult(a, ctx, func(c *line.Client) (*line.ContactsResponse, error) {
 			return c.GetContactsV2(batch)
