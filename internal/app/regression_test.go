@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -667,5 +668,129 @@ func TestChatListReloadFailureKeepsGroupInfo(t *testing.T) {
 	}
 	if c := chatByID(a, "c2"); c == nil || c.Name != "Group" {
 		t.Errorf("a new group whose info couldn't be fetched: %+v, want the name \"Group\"", c)
+	}
+}
+
+// msgRange is lineText messages 1000+lo .. 1000+hi from u2, one second apart.
+func msgRange(lo, hi int) []line.Message {
+	var out []line.Message
+	for i := lo; i <= hi; i++ {
+		out = append(out, lineText(strconv.Itoa(1000+i), "u2", "uSelf", int64(i*1000)))
+	}
+	return out
+}
+
+// #44: 300 messages arrive while chat u2 is not open; then it is opened and
+// "Load earlier messages" is used once. The first page must be the newest
+// messages without a gap, and the history must stay in time order.
+func TestPendingOverflowLeavesGap(t *testing.T) {
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getRecentMessagesV2":              func([]byte) any { return msgRange(251, 300) },
+		"getPreviousMessagesV2WithRequest": func([]byte) any { return msgRange(201, 251) }, // includes cursor 1251
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}}
+	for i := 1; i <= 300; i++ {
+		a.handleOperation(t.Context(), nil, nil, recvOp(strconv.Itoa(1000+i), "u2", int64(i*1000)))
+	}
+	msgs, err := a.Messages(t.Context(), "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) == 0 || msgs[len(msgs)-1].ID != "1300" {
+		t.Fatalf("first page doesn't end with the newest message 1300: %d messages", len(msgs))
+	}
+	for i := 1; i < len(msgs); i++ {
+		p, _ := strconv.Atoi(msgs[i-1].ID)
+		c, _ := strconv.Atoi(msgs[i].ID)
+		if c != p+1 {
+			t.Errorf("first page: messages %d..%d are missing (shown: %s then %s)", p+1, c-1, msgs[i-1].ID, msgs[i].ID)
+		}
+	}
+	if _, _, err := a.OlderMessages(t.Context(), "u2"); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	all := slices.Clone(a.chats["u2"].messages)
+	a.mu.Unlock()
+	for i := 1; i < len(all); i++ {
+		if all[i].Time < all[i-1].Time {
+			t.Errorf("after Load earlier: %s is placed before %s, out of time order", all[i-1].ID, all[i].ID)
+			break
+		}
+	}
+}
+
+// olderPages answers getPreviousMessagesV2WithRequest from history, whose
+// message IDs are first, first+1, ...: the count messages before the cursor,
+// and the cursor itself, as LINE does.
+func olderPages(history []line.Message, first int) func([]byte) any {
+	return func(body []byte) any {
+		var args []json.RawMessage
+		var req struct {
+			EndMessageID line.MessageIDWrapper `json:"endMessageId"`
+			Count        int                   `json:"messagesCount"`
+		}
+		_ = json.Unmarshal(body, &args)
+		_ = json.Unmarshal(args[0], &req)
+		end, _ := strconv.Atoi(req.EndMessageID.MessageID)
+		i := end - first + 1
+		return history[max(0, i-req.Count-1):i]
+	}
+}
+
+// #45: a chat that is not open gets 120 live messages; opening it and
+// scrolling up must still reach the 900 messages of older history.
+func TestOlderAfterManyPendingMessages(t *testing.T) {
+	// Server history: IDs 100..1119, time = ID. 1000..1119 arrive live.
+	var history []line.Message
+	for id := 100; id < 1120; id++ {
+		history = append(history, lineText(strconv.Itoa(id), "u2", "uSelf", int64(id)))
+	}
+	installFakeLINE(t, &fakeLINE{handlers: map[string]func([]byte) any{
+		"getRecentMessagesV2":              func([]byte) any { return history[len(history)-recentMessages:] },
+		"getPreviousMessagesV2WithRequest": olderPages(history, 100),
+	}})
+	a := newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 999}, lastMsgID: "999"}
+	for id := 1000; id < 1120; id++ { // chat not open: these go to pending
+		a.handleOperation(t.Context(), nil, nil, recvOp(strconv.Itoa(id), "u2", int64(id)))
+	}
+	if _, err := a.Messages(t.Context(), "u2"); err != nil {
+		t.Fatal(err)
+	}
+	older, hasMore, err := a.OlderMessages(t.Context(), "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(older) == 0 || !hasMore || older[len(older)-1].ID != "999" {
+		t.Errorf("Load earlier returned %d messages, hasMore=%v; want the ones up to 999 and more to come", len(older), hasMore)
+	}
+}
+
+// #45: a page of already cached messages (here: the cursor is behind cached
+// messages) isn't the start of the chat; paging goes on behind it.
+func TestOlderSkipsAlreadyCachedPage(t *testing.T) {
+	var history []line.Message
+	for id := 100; id < 300; id++ {
+		history = append(history, lineText(strconv.Itoa(id), "u2", "uSelf", int64(id)))
+	}
+	installFakeLINE(t, &fakeLINE{handlers: map[string]func([]byte) any{
+		"getPreviousMessagesV2WithRequest": olderPages(history, 100),
+	}})
+	a := newLoggedInApp(t)
+	var cached []Message
+	for id := 200; id < 300; id++ {
+		cached = append(cached, Message{ID: strconv.Itoa(id), ChatID: "u2", From: "u2", Time: int64(id)})
+	}
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}, loaded: true, messages: cached,
+		older: &line.MessageIDWrapper{MessageID: "260", DeliveredTime: "260"}}
+	older, hasMore, err := a.OlderMessages(t.Context(), "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(older) == 0 || !hasMore || older[len(older)-1].ID != "199" {
+		t.Errorf("Load earlier returned %d messages, hasMore=%v; want the ones up to 199 and more to come", len(older), hasMore)
 	}
 }

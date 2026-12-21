@@ -489,7 +489,13 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 	if chat.loaded {
 		return slices.Clone(chat.messages), nil
 	}
-	// Messages that arrived while the page was being fetched.
+	// Live messages that arrived while the chat was closed or while the
+	// page was being fetched. They are the newest ones, so together with the
+	// page they make one contiguous run.
+	oldestFetched := int64(-1)
+	if len(out) > 0 {
+		oldestFetched = out[0].Time
+	}
 	for _, m := range chat.pending {
 		if !containsMessage(out, m.ID) {
 			out = appendMessage(out, m)
@@ -500,6 +506,11 @@ func (a *App) Messages(ctx context.Context, chatID string) ([]Message, error) {
 	// LINE may return fewer messages than asked for even when there are
 	// older ones, so only an empty answer means the chat has no history.
 	chat.older, chat.noMore = oldestCursor(msgs), len(msgs) == 0
+	if len(out) > 0 && (oldestFetched < 0 || out[0].Time < oldestFetched) {
+		// The cache starts with pending messages older than the page:
+		// "Load earlier messages" goes on from there.
+		chat.older, chat.noMore = messageCursor(out[0]), false
+	}
 	if n := len(out); n > 0 && out[n-1].Time >= chat.LastTime {
 		chat.LastTime, chat.lastMsgID = out[n-1].Time, out[n-1].ID
 		chat.setPreview(out[n-1])
@@ -653,6 +664,13 @@ func oldestCursor(msgs []*line.Message) *line.MessageIDWrapper {
 	return &line.MessageIDWrapper{DeliveredTime: t, MessageID: oldest.ID}
 }
 
+// isBefore reports whether cursor c is older than cursor d.
+func isBefore(c, d *line.MessageIDWrapper) bool {
+	ct, err1 := c.DeliveredTime.Int64()
+	dt, err2 := d.DeliveredTime.Int64()
+	return err1 == nil && err2 == nil && ct < dt
+}
+
 // OlderMessages loads up to olderPageSize messages before the oldest one
 // loaded so far. hasMore is false once the start of the chat is reached.
 func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message, hasMore bool, err error) {
@@ -666,7 +684,8 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 		a.mu.Unlock()
 		return nil, false, nil
 	}
-	end := *chat.older
+	start := *chat.older
+	end := start
 	seen := make(map[string]bool, len(chat.messages)+1)
 	for _, m := range chat.messages {
 		seen[m.ID] = true
@@ -675,7 +694,6 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 
 	// A page may hold only messages that aren't shown (system messages,
 	// calls events…); then fetch the next one, a few pages at most.
-	var fresh []*line.Message
 	var out []Message
 	noMore := false
 	for pages := 0; pages < 4 && len(out) == 0 && !noMore; pages++ {
@@ -689,18 +707,28 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 			return nil, false, err
 		}
 		// The page includes the cursor message itself.
-		var batch []*line.Message
+		var batch, others []*line.Message
 		for _, m := range page {
-			if m != nil && m.ID != end.MessageID && !seen[m.ID] {
+			switch {
+			case m == nil || m.ID == end.MessageID:
+			case seen[m.ID]:
+				others = append(others, m)
+			default:
 				seen[m.ID] = true
 				batch = append(batch, m)
 			}
 		}
 		if len(batch) == 0 {
+			// Only messages that are cached already (e.g. live ones that
+			// came before the first load): go on behind them. Only an
+			// empty page is the start of the chat.
+			if c := oldestCursor(others); c != nil && isBefore(c, &end) {
+				end = *c
+				continue
+			}
 			noMore = true
 			break
 		}
-		fresh = append(fresh, batch...)
 		out = append(a.convertBatch(ctx, chatID, batch), out...)
 		c := oldestCursor(batch)
 		if c == nil {
@@ -716,8 +744,8 @@ func (a *App) OlderMessages(ctx context.Context, chatID string) (msgs []Message,
 	if chat == nil {
 		return out, false, nil
 	}
-	if c := oldestCursor(fresh); c != nil {
-		chat.older = c
+	if end != start {
+		chat.older = &end
 	}
 	chat.noMore = noMore
 	chat.messages = append(slices.Clone(out), chat.messages...)
