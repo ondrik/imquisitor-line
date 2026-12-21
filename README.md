@@ -120,6 +120,10 @@ it too if you don't want them kept.
   The packs checked so far have none, so in practice no stickers are
   suggested. When there are some, they show after the emoji in the same
   strip; clicking one sends it and removes the typed word.
+  To help work out LINE's dictionary format, `imquisitor-line debug
+  suggest-dictionary` asks LINE for the dictionaries (read-only) and saves the
+  answers and files in `suggest-dump/` in the data directory; the login token
+  is not saved.
 - Links get a preview (title, description and picture) from LINE's page
   info service, as in the LINE apps.
 - Group invitations show in the chat list with Join and Decline.
