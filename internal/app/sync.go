@@ -341,10 +341,14 @@ func (a *App) handleOperation(ctx context.Context, r *run, mgr *e2ee.Manager, op
 		// clear messages that came after it.
 		a.mu.Lock()
 		stale := false
-		if chat := a.chats[op.Param1]; chat != nil && op.Param2 != "" && chat.lastMsgID != "" && op.Param2 != chat.lastMsgID {
+		chat := a.chats[op.Param1]
+		if chat != nil && op.Param2 != "" && chat.lastMsgID != "" && op.Param2 != chat.lastMsgID {
 			if t, err := op.CreatedTime.Int64(); err == nil && t > 0 && t < chat.LastTime {
 				stale = true
 			}
+		}
+		if chat != nil && !stale {
+			a.markReadLocked(chat)
 		}
 		a.mu.Unlock()
 		if !stale && a.unread.Clear(op.Param1) {
@@ -403,6 +407,9 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 	chat.addLive(m)
 	a.ingestSeq++
 	chat.seq = a.ingestSeq
+	if clearUnread {
+		chat.readSeq = chat.seq
+	}
 	if isNew || chat.lastMsgID == "" {
 		chat.LastTime = max(chat.LastTime, m.Time)
 		chat.setPreview(m)
@@ -430,6 +437,13 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 	a.hub.Publish(Event{Type: EventMessage, Chat: chatID, ChatName: chatName, Group: group, Message: &m, Notify: isNew && !fromMe && (!muted || m.MentionsMe)})
 	a.publishUnread()
 	a.publishChats()
+}
+
+// markReadLocked records that chat was read now, so that a chat list reload
+// that is running takes its unread count from the live one.
+func (a *App) markReadLocked(chat *chatEntry) {
+	a.ingestSeq++
+	chat.readSeq = a.ingestSeq
 }
 
 // removeMessage drops an unsent message: from the chat, from the chat list
