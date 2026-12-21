@@ -528,10 +528,10 @@ func containsMessage(msgs []Message, id string) bool {
 }
 
 // addLive adds a live message (received, or sent here) to the chat. If the
-// chat isn't loaded yet it goes to pending, so that a first load that is
-// fetching messages right now doesn't lose it. If adding it trims the oldest
-// cached messages, the paging cursor moves to the new oldest one, so that
-// "Load earlier messages" fetches the trimmed ones again.
+// chat isn't loaded yet it goes to pending (the newest maxCachedMessages), so
+// that the first load has them. If adding it trims the oldest cached
+// messages, the paging cursor moves to the new oldest one, so that "Load
+// earlier messages" fetches the trimmed ones again.
 func (c *chatEntry) addLive(m Message) {
 	switch {
 	case c.loaded:
@@ -541,13 +541,16 @@ func (c *chatEntry) addLive(m Message) {
 		n := len(c.messages)
 		c.messages = appendMessage(c.messages, m)
 		if len(c.messages) <= n && len(c.messages) > 0 {
-			first := c.messages[0]
-			c.older = &line.MessageIDWrapper{DeliveredTime: json.Number(strconv.FormatInt(first.Time, 10)), MessageID: first.ID}
-			c.noMore = false
+			c.older, c.noMore = messageCursor(c.messages[0]), false
 		}
-	case !containsMessage(c.pending, m.ID) && len(c.pending) < maxCachedMessages:
-		c.pending = append(c.pending, m)
+	case !containsMessage(c.pending, m.ID):
+		c.pending = appendMessage(c.pending, m)
 	}
+}
+
+// messageCursor is a paging cursor for loading the messages before m.
+func messageCursor(m Message) *line.MessageIDWrapper {
+	return &line.MessageIDWrapper{DeliveredTime: json.Number(strconv.FormatInt(m.Time, 10)), MessageID: m.ID}
 }
 
 // appendMessage inserts m in time order and caps the cache size.
