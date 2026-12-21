@@ -452,3 +452,83 @@ func TestSendDoesNotHideNewerReply(t *testing.T) {
 		t.Errorf("sendChatChecked = %s, want it to mark 301 read", checked)
 	}
 }
+
+// #54: a chat read on another device while the chat list is reloading must
+// stay read.
+func TestReadDuringChatListReloadIsKept(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	box := line.MessageBox{ID: "u2", UnreadCount: "2", LastMessages: []line.Message{lineText("501", "u2", "uSelf", 2000)}}
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getMessageBoxes": func([]byte) any {
+			return line.MessageBoxesResponse{MessageBoxes: []line.MessageBox{box}}
+		},
+		"getAllChatMids": func([]byte) any {
+			close(started)
+			<-release // contacts, groups and rooms take seconds
+			return line.GetAllChatMidsResponse{}
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	delete(a.chats, "c1")
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 2000}, lastMsgID: "501"}
+	a.unread.Reset(map[string]int{"u2": 2})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &run{ctx: ctx, cancel: cancel}
+	done := make(chan error)
+	go func() { done <- a.loadChats(ctx, r, nil) }()
+	<-started // the message-box snapshot (unread=2) has been taken
+	// The user reads the chat on the phone.
+	a.handleOperation(ctx, r, nil, line.Operation{Type: opSendChatChecked, Param1: "u2", Param2: "501"})
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	r.bg.Wait()
+	if n := chatByID(a, "u2").Unread; n != 0 {
+		t.Errorf("after the reload: unread=%d, want 0 (read on the phone during the reload)", n)
+	}
+}
+
+// #54: the same for a chat read here (MarkRead) during the reload; a message
+// that arrives after the read still counts.
+func TestMarkReadDuringChatListReloadIsKept(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	box := line.MessageBox{ID: "u2", UnreadCount: "2", LastMessages: []line.Message{lineText("501", "u2", "uSelf", 2000)}}
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"getMessageBoxes": func([]byte) any {
+			return line.MessageBoxesResponse{MessageBoxes: []line.MessageBox{box}}
+		},
+		"getAllChatMids": func([]byte) any {
+			close(started)
+			<-release
+			return line.GetAllChatMidsResponse{}
+		},
+	}}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	delete(a.chats, "c1")
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 2000}, lastMsgID: "501"}
+	a.unread.Reset(map[string]int{"u2": 2})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &run{ctx: ctx, cancel: cancel}
+	done := make(chan error)
+	go func() { done <- a.loadChats(ctx, r, nil) }()
+	<-started
+	if err := a.MarkRead(ctx, "u2"); err != nil {
+		t.Fatal(err)
+	}
+	a.handleOperation(ctx, r, nil, recvOp("502", "u2", 3000))
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	r.bg.Wait()
+	if n := chatByID(a, "u2").Unread; n != 1 {
+		t.Errorf("after the reload: unread=%d, want 1 (read here during the reload, then 502 arrived)", n)
+	}
+}

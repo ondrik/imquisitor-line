@@ -176,6 +176,7 @@ func (a *App) recordSent(m Message) {
 		if latest {
 			chat.LastTime, chat.lastMsgID = m.Time, m.ID
 			chat.setPreview(m)
+			chat.readSeq = chat.seq
 		}
 	}
 	a.mu.Unlock()
@@ -322,6 +323,7 @@ func (a *App) MarkRead(ctx context.Context, chatID string) error {
 	a.mu.Lock()
 	if chat := a.chats[chatID]; chat != nil {
 		chat.checkedID = last
+		a.markReadLocked(chat)
 	}
 	a.mu.Unlock()
 	if a.unread.Clear(chatID) {

@@ -117,25 +117,34 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 	a.fillChatInfo(ctx, entries)
 
 	a.mu.Lock()
-	// Keep what live messages changed while the snapshot was being fetched:
-	// the newer last message and preview, the higher unread count, and chats
-	// that the snapshot doesn't have yet.
+	// Keep what live messages and reads changed while the snapshot was being
+	// fetched: the newer last message and preview, the higher unread count
+	// (or the live one if the chat was read since), and chats that the
+	// snapshot doesn't have yet.
 	for id, old := range a.chats {
-		if old.seq <= startSeq {
+		changed, read := old.seq > startSeq, old.readSeq > startSeq
+		if !changed && !read {
 			continue
 		}
 		e := entries[id]
 		if e == nil {
-			entries[id] = old
-			counts[id] = a.unread.Get(id)
+			if changed {
+				entries[id] = old
+				counts[id] = a.unread.Get(id)
+			}
 			continue
 		}
-		if old.LastTime >= e.LastTime {
+		if changed && old.LastTime >= e.LastTime {
 			e.LastTime, e.lastMsgID = old.LastTime, old.lastMsgID
 			e.Preview, e.PreviewSticker, e.PreviewEmoji = old.Preview, old.PreviewSticker, old.PreviewEmoji
 		}
-		e.seq, e.pending = old.seq, old.pending
-		counts[id] = max(counts[id], a.unread.Get(id))
+		e.seq, e.readSeq, e.pending = old.seq, old.readSeq, old.pending
+		if read {
+			// The live count is 0 or the messages that came after the read.
+			counts[id] = a.unread.Get(id)
+		} else {
+			counts[id] = max(counts[id], a.unread.Get(id))
+		}
 	}
 	for id, e := range entries {
 		if old := a.chats[id]; old != nil && old != e && counts[id] > 0 {
