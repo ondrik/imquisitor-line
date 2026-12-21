@@ -75,7 +75,8 @@ type App struct {
 	avatarMu    sync.Mutex
 	avatarCache map[string]avatar
 
-	media *mediaStore
+	media     *mediaStore
+	obsTokens obsTokens
 
 	stickers  ownedList[*stickerPack]
 	emoji     ownedList[*emojiPack]

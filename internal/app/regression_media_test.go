@@ -211,3 +211,38 @@ func TestGIFAnimated(t *testing.T) {
 		}
 	}
 }
+
+// #59: the OBS access token is valid for an hour; five downloads must not
+// ask LINE for it five times.
+func TestOBSTokenReusedAcrossDownloads(t *testing.T) {
+	var tokens atomic.Int32
+	f := &fakeLINE{handlers: map[string]func([]byte) any{
+		"acquireEncryptedAccessToken": func([]byte) any { tokens.Add(1); return "3600\x1eobstok" },
+	}}
+	installOBSFake(t, f, func(*http.Request) io.Reader { return strings.NewReader("\x89PNG\r\n\x1a\n....") })
+	a := newLoggedInApp(t)
+	for _, id := range []string{"501", "502", "503", "504", "505"} {
+		msg := &line.Message{ID: id, ContentType: contentImage, ContentMetadata: map[string]string{}}
+		if a.mediaInfoFor(msg, "") == nil {
+			t.Fatal("no media info")
+		}
+		if _, _, err := a.Media(t.Context(), id, false); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	if n := tokens.Load(); n != 1 {
+		t.Fatalf("5 picture downloads made %d acquireEncryptedAccessToken RPCs, want 1 (token is valid for an hour)", n)
+	}
+	// A new access token (refresh, new login) needs a new OBS token.
+	a.mu.Lock()
+	a.sess.AccessToken = "tok2"
+	a.mu.Unlock()
+	msg := &line.Message{ID: "506", ContentType: contentImage, ContentMetadata: map[string]string{}}
+	a.mediaInfoFor(msg, "")
+	if _, _, err := a.Media(t.Context(), "506", false); err != nil {
+		t.Fatal(err)
+	}
+	if n := tokens.Load(); n != 2 {
+		t.Errorf("after the access token changed: %d token RPCs, want 2", n)
+	}
+}
