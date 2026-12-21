@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	gen "github.com/beeper/line/pkg"
 	"github.com/beeper/line/pkg/line"
 
 	"github.com/ondrik/imquisitor-line/internal/store"
@@ -52,8 +50,8 @@ func debugSuggestDictionary(st *store.Store) error {
 		}
 	}
 
-	call := func(ctx context.Context, method string, args []any) (int, []byte, error) {
-		return shopRPC(ctx, sess.AccessToken, method, args)
+	call := func(ctx context.Context, host, path string, body []byte) (int, map[string]string, []byte, error) {
+		return legyRPC(ctx, sess.AccessToken, host, path, body)
 	}
 	dir := filepath.Join(st.Dir(), "suggest-dump", time.Now().Format("20060102-150405"))
 	var out bytes.Buffer
@@ -70,45 +68,47 @@ func redact(s, token string) string {
 	return strings.ReplaceAll(s, token, "<token>")
 }
 
-// shopRPC is the library's ShopService call (pkg/line client.go,
-// callRPCWithBaseURLContext), which is unexported, but returning non-200
-// answers too so they can be studied.
-func shopRPC(ctx context.Context, token, method string, args []any) (int, []byte, error) {
-	if args == nil {
-		args = []any{}
-	}
-	body, err := json.Marshal(args)
+// legyRPC sends a Thrift Compact request to one of LINE's main servers the
+// way CHRLINE does for a Chrome extension login (no transport encryption),
+// returning non-200 answers too so they can be studied.
+func legyRPC(ctx context.Context, token, host, path string, body []byte) (int, map[string]string, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, host+path, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	u := line.ShopBaseURL + "/ShopService/" + method
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/x-thrift; protocol=TCOMPACT")
+	req.Header.Set("Accept", "application/x-thrift")
 	req.Header.Set("User-Agent", line.UserAgent)
-	req.Header.Set("x-line-chrome-version", line.ExtensionVersion)
+	req.Header.Set("Origin", "chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc")
 	req.Header.Set("x-line-application", "CHROMEOS\t"+line.ExtensionVersion+"\tChrome_OS")
+	req.Header.Set("x-line-chrome-version", line.ExtensionVersion)
 	req.Header.Set("x-lal", "en_US")
+	req.Header.Set("x-lpv", "1")
 	req.Header.Set("x-line-access", token)
-	req.Header.Set("Cookie", "lct="+token)
-	runner, err := gen.GetRunner()
+	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
 	if err != nil {
-		return 0, nil, err
-	}
-	sig, err := runner.GetSignature(strings.TrimPrefix(u, "https://line-chrome-gw.line-apps.com"), string(body), token)
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("x-hmac", sig)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return 0, nil, errors.New(redact(err.Error(), token))
+		return 0, nil, nil, errors.New(redact(err.Error(), token))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-	return resp.StatusCode, data, err
+	return resp.StatusCode, keptHeaders(resp.Header, token), data, err
+}
+
+// keptHeaders keeps the response headers that say how LINE handled a
+// request (x-lc is its result code), never anything carrying the token.
+func keptHeaders(h http.Header, token string) map[string]string {
+	out := map[string]string{}
+	for k, v := range h {
+		k = strings.ToLower(k)
+		if k != "content-type" && !strings.HasPrefix(k, "x-l") {
+			continue
+		}
+		if strings.Contains(k, "access") || strings.Contains(k, "token") || strings.Contains(k, "cookie") {
+			continue
+		}
+		out[k] = redact(strings.Join(v, ", "), token)
+	}
+	return out
 }
 
 // download fetches a file a LINE answer points to, without credentials.
