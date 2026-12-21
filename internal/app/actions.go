@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -242,6 +243,29 @@ func lineImageURL(raw string) bool {
 	}
 	h := strings.ToLower(u.Hostname())
 	return strings.HasSuffix(h, ".line-scdn.net") || strings.HasSuffix(h, ".line-apps.com") || strings.HasSuffix(h, ".line.me")
+}
+
+// errRedirectOffLINE refuses a redirect to an address lineImageURL rejects.
+var errRedirectOffLINE = errors.New("redirect off LINE's servers refused")
+
+// lineOnly returns a copy of c that follows redirects only to addresses
+// lineImageURL accepts: checking the first URL alone would let an open
+// redirect on a LINE host send the helper to a local network address.
+func lineOnly(c *http.Client) *http.Client {
+	cc := *c
+	cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if !lineImageURL(req.URL.String()) {
+			return errRedirectOffLINE
+		}
+		if c.CheckRedirect != nil {
+			return c.CheckRedirect(req, via)
+		}
+		return nil
+	}
+	return &cc
 }
 
 // LinkImage returns a link preview's picture.
