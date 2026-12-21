@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -406,5 +407,48 @@ func TestReplayedOwnMessageKeepsLaterUnread(t *testing.T) {
 	a.handleOperation(ctx, nil, nil, recvOp("201", "u2", 2000))
 	if got := a.unread.Get("u2"); got != 1 {
 		t.Errorf("unread after replay = %d, want 1 (201 came after my message)", got)
+	}
+}
+
+// #57: a reply from Bob is ingested while our own Send is still in flight
+// (after LINE has created our message, before Send returns). The chat must
+// keep pointing at Bob's newer reply, and MarkRead must mark it read.
+func TestSendDoesNotHideNewerReply(t *testing.T) {
+	var a *App
+	var checked string
+	installFakeLINE(t, &fakeLINE{
+		handlers: map[string]func([]byte) any{
+			"sendChatChecked": func(b []byte) any { checked = string(b); return nil },
+		},
+		raw: map[string]func(r *http.Request) *http.Response{
+			"sendMessage": func(r *http.Request) *http.Response {
+				// Bob's reply (created 1 ms after ours) arrives on the stream.
+				a.handleOperation(context.Background(), nil, nil, recvOp("301", "u2", 3001))
+				return jsonResp(r, 200, `{"code":0,"data":{"id":"300","createdTime":3000}}`)
+			},
+		},
+	})
+	a = newLoggedInApp(t)
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}, loaded: true}
+	ctx := t.Context()
+
+	if _, err := a.Send(ctx, "u2", "hello", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	c := chatByID(a, "u2")
+	if err := a.MarkRead(ctx, "u2"); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	last := a.chats["u2"].lastMsgID
+	a.mu.Unlock()
+	if c.Preview != "hi 301" {
+		t.Errorf("preview = %q, want Bob's newer reply %q", c.Preview, "hi 301")
+	}
+	if last != "301" {
+		t.Errorf("lastMsgID = %s, want 301", last)
+	}
+	if !strings.Contains(checked, `"301"`) {
+		t.Errorf("sendChatChecked = %s, want it to mark 301 read", checked)
 	}
 }
