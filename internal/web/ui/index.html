@@ -1093,7 +1093,10 @@ function onEvent(evt) {
 
 // After the event stream reconnects, fetch what may have been missed in the
 // open chat and merge it, keeping the loaded history, the scroll position,
-// the reply target and picked mentions (selectChat would reset them).
+// the reply target and picked mentions (selectChat would reset them). A
+// message the fetched page should have but doesn't was unsent meanwhile
+// (its unsend event was lost with the stream); messages older or newer than
+// the page (loaded history, one just sent) stay.
 async function resyncOpenChat() {
   const id = openChat.id;
   // A first load still running merges live messages itself.
@@ -1102,7 +1105,9 @@ async function resyncOpenChat() {
     api("/api/chats/" + encodeURIComponent(id) + "/messages"),
     api("/api/chats/" + encodeURIComponent(id) + "/reads").catch(() => null)]);
   if (!openChat || openChat.id !== id) return;
-  const byId = new Map(messages.map((m) => [m.id, m]));
+  const fresh = new Set(msgs.map((m) => m.id)), times = msgs.map((m) => m.time);
+  const from = Math.min(...times), to = Math.max(...times);  // ±Infinity if none
+  const byId = new Map(messages.filter((m) => m.time < from || m.time > to || fresh.has(m.id)).map((m) => [m.id, m]));
   for (const m of msgs) byId.set(m.id, m);
   messages = [...byId.values()].sort((a, b) => a.time - b.time);
   if (r) reads = r;

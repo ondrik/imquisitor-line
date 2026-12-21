@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -593,6 +593,32 @@ export const scenarios = {
       await sleep(800);
       const reads = (await t.ctl("/ctl/log")).posts.filter((x) => x.path === "/api/chats/g1/read");
       t.expect(reads.length === 1, `the open chat is marked read (got ${reads.length} read POSTs)`);
+    } finally { await p.close(); }
+  },
+
+  // #69: a message unsent while the event stream was down is gone after the
+  // reconnect; a message just sent here (newer than the fetched page) stays.
+  async unsendwhiledown(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      t.need((await p.ev(TEXT)).includes("old message 2"), "message 2 is shown");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("just sent");
+      await p.enter();
+      await sleep(500);
+      t.need((await p.ev(TEXT)).includes("just sent"), "the sent message is shown");
+      await t.ctl("/ctl/config?hide=2");  // unsent while no stream is connected: no event
+      const connects = (await t.ctl("/ctl/log")).sse_connects;
+      await t.ctl("/ctl/drop");
+      await sleep(2000);
+      t.need((await t.ctl("/ctl/log")).sse_connects > connects, "the event stream reconnected");
+      t.need((await t.ctl("/ctl/log")).messages >= 2, "the open chat was resynced");
+      const ids = await p.ev("messages.map((m) => m.id)");
+      t.expect(!ids.includes("2"), `unsent message 2 is gone from the open chat (got ids ${JSON.stringify(ids)})`);
+      t.expect(!(await p.ev(TEXT)).includes("old message 2"), "unsent message 2 is not rendered");
+      t.expect((await p.ev(TEXT)).includes("just sent"), "the message just sent stays");
     } finally { await p.close(); }
   },
 
