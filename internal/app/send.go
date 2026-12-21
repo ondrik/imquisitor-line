@@ -163,17 +163,25 @@ func sentMessage(o *outgoing, msg, sent *line.Message, now int64) Message {
 }
 
 // recordSent adds a message the user sent to its chat and updates the list.
+// Like ingest, it becomes the chat's last message (and clears the unread
+// count) only if nothing newer arrived while it was being sent.
 func (a *App) recordSent(m Message) {
 	a.mu.Lock()
+	latest := true
 	if chat := a.chats[m.ChatID]; chat != nil {
 		chat.addLive(m)
 		a.ingestSeq++
 		chat.seq = a.ingestSeq
-		chat.LastTime, chat.lastMsgID = max(chat.LastTime, m.Time), m.ID
-		chat.setPreview(m)
+		latest = m.Time >= chat.LastTime || chat.lastMsgID == ""
+		if latest {
+			chat.LastTime, chat.lastMsgID = m.Time, m.ID
+			chat.setPreview(m)
+		}
 	}
 	a.mu.Unlock()
-	a.unread.Clear(m.ChatID)
+	if latest {
+		a.unread.Clear(m.ChatID)
+	}
 	a.publishUnread()
 	a.publishChats()
 }
