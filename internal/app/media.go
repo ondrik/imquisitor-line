@@ -68,6 +68,8 @@ type mediaRef struct {
 	stickerURLs []string
 	// stickerMD is the sticker's STK* metadata, for forwarding it.
 	stickerMD map[string]string
+	// size is the size the sender announced (FILE_SIZE), 0 if unknown.
+	size int64
 }
 
 type mediaStore struct {
@@ -78,6 +80,23 @@ type mediaStore struct {
 	cache    map[string]cachedMedia
 	order    []string
 	bytes    int
+	// large holds the last item too big for the cache (a video of 50-100
+	// MB), so the range requests of a <video> don't download it again.
+	largeKey string
+	large    cachedMedia
+	// flights are the downloads in progress, shared by concurrent requests.
+	flights map[string]*mediaFlight
+}
+
+// mediaFlight is one download that concurrent requests for the same media
+// wait for. It is cancelled when every request waiting for it has gone.
+type mediaFlight struct {
+	done    chan struct{}
+	waiters int
+	cancel  context.CancelFunc
+	data    []byte
+	mime    string
+	err     error
 }
 
 type cachedMedia struct {
@@ -86,7 +105,8 @@ type cachedMedia struct {
 }
 
 func newMediaStore() *mediaStore {
-	return &mediaStore{refs: make(map[string]*mediaRef), cache: make(map[string]cachedMedia)}
+	return &mediaStore{refs: make(map[string]*mediaRef), cache: make(map[string]cachedMedia),
+		flights: make(map[string]*mediaFlight)}
 }
 
 func (s *mediaStore) put(ref *mediaRef) {
@@ -114,15 +134,19 @@ func (s *mediaStore) cached(key string) (cachedMedia, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.cache[key]
+	if !ok && key == s.largeKey {
+		return s.large, true
+	}
 	return c, ok
 }
 
 func (s *mediaStore) store(key string, c cachedMedia) {
-	if len(c.data) > maxMediaCacheBytes/4 {
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(c.data) > maxMediaCacheBytes/4 {
+		s.largeKey, s.large = key, c
+		return
+	}
 	if _, ok := s.cache[key]; ok {
 		return
 	}
@@ -144,6 +168,9 @@ func (s *mediaStore) forget(id string) {
 	delete(s.refs, id)
 	s.refOrder = slices.DeleteFunc(s.refOrder, func(k string) bool { return k == id })
 	for _, key := range []string{id, id + "/preview"} {
+		if key == s.largeKey {
+			s.largeKey, s.large = "", cachedMedia{}
+		}
 		if c, ok := s.cache[key]; ok {
 			s.bytes -= len(c.data)
 			delete(s.cache, key)
@@ -159,6 +186,47 @@ func (s *mediaStore) reset() {
 	s.refOrder = nil
 	clear(s.cache)
 	s.order, s.bytes = nil, 0
+	s.largeKey, s.large = "", cachedMedia{}
+}
+
+// once runs fetch for key, or waits for the run already in progress. fetch
+// gets a context that is cancelled only when every caller waiting for it
+// has given up (a <video> aborts range requests while seeking).
+func (s *mediaStore) once(ctx context.Context, key string, fetch func(context.Context) ([]byte, string, error)) ([]byte, string, error) {
+	s.mu.Lock()
+	f := s.flights[key]
+	if f == nil {
+		fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		f = &mediaFlight{done: make(chan struct{}), cancel: cancel}
+		s.flights[key] = f
+		go func() {
+			defer cancel()
+			data, mime, err := fetch(fctx)
+			s.mu.Lock()
+			f.data, f.mime, f.err = data, mime, err
+			if s.flights[key] == f {
+				delete(s.flights, key)
+			}
+			s.mu.Unlock()
+			close(f.done)
+		}()
+	}
+	f.waiters++
+	s.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.data, f.mime, f.err
+	case <-ctx.Done():
+		s.mu.Lock()
+		if f.waiters--; f.waiters == 0 {
+			f.cancel()
+			if s.flights[key] == f {
+				delete(s.flights, key)
+			}
+		}
+		s.mu.Unlock()
+		return nil, "", ctx.Err()
+	}
 }
 
 // mediaInfoFor registers a picture or video message for download and returns
@@ -261,6 +329,7 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		return nil
 	}
 	ref.opts = line.OBSDownloadOptions{OBSPop: md["OBS_POP"]}
+	ref.size, _ = strconv.ParseInt(md["FILE_SIZE"], 10, 64)
 	if ref.plain && mediaCategory(md) == "original" {
 		ref.opts.TID = "original"
 	}
@@ -287,7 +356,81 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 	if c, ok := a.media.cached(key); ok {
 		return c.data, c.mime, nil
 	}
+	return a.media.once(ctx, key, func(ctx context.Context) ([]byte, string, error) {
+		if c, ok := a.media.cached(key); ok { // finished just now
+			return c.data, c.mime, nil
+		}
+		return a.downloadMedia(ctx, ref, key, preview)
+	})
+}
 
+// errMediaTooLarge stops reading a download over maxMediaItemBytes.
+var errMediaTooLarge = errors.New("media is too large")
+
+// limitedBody fails a response body that is longer than n bytes.
+type limitedBody struct {
+	io.ReadCloser
+	n int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.n <= 0 {
+		// Anything left is over the limit.
+		var one [1]byte
+		k, err := b.ReadCloser.Read(one[:])
+		if k > 0 {
+			return 0, errMediaTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > b.n {
+		p = p[:b.n]
+	}
+	k, err := b.ReadCloser.Read(p)
+	b.n -= int64(k)
+	return k, err
+}
+
+// limitTransport limits the response bodies of OBS downloads: the library
+// reads them whole into memory.
+type limitTransport struct {
+	base http.RoundTripper
+	max  int64
+}
+
+func (t limitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(r)
+	if err == nil && resp.Body != nil {
+		if resp.ContentLength > t.max {
+			resp.Body.Close()
+			return nil, errMediaTooLarge
+		}
+		resp.Body = &limitedBody{resp.Body, t.max}
+	}
+	return resp, err
+}
+
+// limitDownloads makes c's OBS downloads fail once they exceed max bytes.
+func limitDownloads(c *line.Client, max int64) *line.Client {
+	hc := http.Client{}
+	if c.OBSClient != nil {
+		hc = *c.OBSClient
+	}
+	base := hc.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	hc.Transport = limitTransport{base, max}
+	c.OBSClient = &hc
+	return c
+}
+
+func (a *App) downloadMedia(ctx context.Context, ref *mediaRef, key string, preview bool) ([]byte, string, error) {
+	// The encrypted data has a 32-byte MAC after the media.
+	const maxDownload = maxMediaItemBytes + sha256.Size
+	if !preview && ref.size > maxDownload {
+		return nil, "", fmt.Errorf("%s is too large (%d MB)", ref.kind, ref.size>>20)
+	}
 	if ref.kind == "sticker" {
 		var errs []error
 		for _, u := range ref.stickerURLs {
@@ -315,16 +458,17 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 		talkMeta = ""
 	}
 	data, err := callResult(a, ctx, func(c *line.Client) ([]byte, error) {
+		limitDownloads(c, maxDownload)
 		if ref.publicPath != "" {
 			return c.DownloadOBSPublicResource(ctx, ref.publicPath)
 		}
 		return c.DownloadOBSWithSIDOptions(ctx, oid, talkMeta, ref.sid, opts)
 	})
+	if errors.Is(err, errMediaTooLarge) || len(data) > maxDownload {
+		return nil, "", fmt.Errorf("%s is too large (over %d MB)", ref.kind, maxMediaItemBytes>>20)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("download %s: %w", ref.kind, err)
-	}
-	if len(data) > maxMediaItemBytes {
-		return nil, "", fmt.Errorf("%s is too large (%d MB)", ref.kind, len(data)>>20)
 	}
 	cache := true
 	if ref.encrypted {
