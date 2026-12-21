@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 
 	gen "github.com/beeper/line/pkg"
 	"github.com/beeper/line/pkg/line"
@@ -15,6 +16,34 @@ import (
 )
 
 var newClient = line.NewClient
+
+// obsTokens shares the OBS access token (valid for about an hour) between
+// the clients callResult creates: each line.Client starts with an empty
+// cache, so without this every download and upload asked LINE for a new
+// one. The cache belongs to one access token; a new token (refresh, new
+// login) starts a new one, as the connector invalidates its cache then.
+type obsTokens struct {
+	mu    sync.Mutex
+	token string
+	cache *line.OBSTokenCache
+}
+
+func (o *obsTokens) forToken(tok string) *line.OBSTokenCache {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cache == nil || o.token != tok {
+		o.token, o.cache = tok, &line.OBSTokenCache{}
+	}
+	return o.cache
+}
+
+// clientFor returns a client for the access token tok that shares the OBS
+// token cache.
+func (a *App) clientFor(tok string) *line.Client {
+	c := newClient(tok)
+	c.OBSTokenCache = a.obsTokens.forToken(tok)
+	return c
+}
 
 // call runs fn with a client for the current access token. On an auth error it
 // refreshes the token once and retries, like the connector's callLine.
@@ -34,10 +63,12 @@ func callResult[T any](a *App, ctx context.Context, fn func(*line.Client) (T, er
 	if tok == "" {
 		return zero, errNotLoggedIn
 	}
-	res, err := fn(newClient(tok))
+	res, err := fn(a.clientFor(tok))
 	if err == nil || !isTokenError(err) {
 		return res, err
 	}
+	// OBS rejecting its token is an auth error too: don't reuse it.
+	a.obsTokens.forToken(tok).Invalidate()
 	if errRecover := a.recoverAuth(ctx, tok, err); errRecover != nil {
 		return zero, errRecover
 	}
@@ -45,7 +76,7 @@ func callResult[T any](a *App, ctx context.Context, fn func(*line.Client) (T, er
 		return zero, err
 	}
 	tok = a.token()
-	res, err = fn(newClient(tok))
+	res, err = fn(a.clientFor(tok))
 	if line.IsLoggedOut(err) {
 		_ = a.recoverAuth(ctx, tok, err)
 	}
