@@ -396,6 +396,10 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 		a.chats[chatID] = chat
 	}
 	isNew := m.Time > chat.LastTime
+	// An own message clears the unread count only if nothing newer is
+	// known: a replayed older reply (when resuming a saved revision) must
+	// not clear messages that came after it.
+	clearUnread := fromMe && m.Time >= chat.LastTime
 	chat.addLive(m)
 	a.ingestSeq++
 	chat.seq = a.ingestSeq
@@ -411,9 +415,9 @@ func (a *App) ingest(ctx context.Context, r *run, mgr *e2ee.Manager, msg *line.M
 		r.bg.Go(func() { a.refreshChat(r.ctx, chatID) })
 	}
 
-	if fromMe {
+	if clearUnread {
 		a.unread.Clear(chatID)
-	} else if isNew {
+	} else if !fromMe && isNew {
 		a.unread.Add(chatID, 1)
 		if m.MentionsMe {
 			a.mu.Lock()
