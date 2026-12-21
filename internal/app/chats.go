@@ -132,7 +132,7 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 		}
 		if old.LastTime >= e.LastTime {
 			e.LastTime, e.lastMsgID = old.LastTime, old.lastMsgID
-			e.Preview, e.PreviewSticker = old.Preview, old.PreviewSticker
+			e.Preview, e.PreviewSticker, e.PreviewEmoji = old.Preview, old.PreviewSticker, old.PreviewEmoji
 		}
 		e.seq, e.pending = old.seq, old.pending
 		counts[id] = max(counts[id], a.unread.Get(id))
@@ -150,7 +150,7 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 			e.ReadUntil, e.InvitedBy = old.ReadUntil, old.InvitedBy
 		}
 		if e.Preview == "" && a.chats[id] != nil {
-			e.Preview, e.PreviewSticker = a.chats[id].Preview, a.chats[id].PreviewSticker
+			e.Preview, e.PreviewSticker, e.PreviewEmoji = a.chats[id].Preview, a.chats[id].PreviewSticker, a.chats[id].PreviewEmoji
 		}
 	}
 	a.chats = entries

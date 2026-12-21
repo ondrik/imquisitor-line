@@ -445,7 +445,7 @@ func (a *App) removeMessage(chatID, msgID string, byOther bool) {
 		if chat.lastMsgID == msgID {
 			// Show the previous message, if it is known, instead.
 			wasLast = true
-			chat.Preview, chat.PreviewSticker = "", ""
+			chat.Preview, chat.PreviewSticker, chat.PreviewEmoji = "", "", nil
 			prev := chat.messages
 			if !chat.loaded {
 				prev = chat.pending
@@ -550,15 +550,46 @@ func appendMessage(msgs []Message, m Message) []Message {
 // setPreview shows message m as the chat's last message in the chat list.
 func (c *Chat) setPreview(m Message) {
 	c.Preview, c.PreviewSticker = previewText(m), ""
+	c.PreviewEmoji = previewEmoji(m)
 	if m.Media != nil && m.Media.Kind == "sticker" {
 		c.PreviewSticker = m.ID
 	}
 }
 
+// previewEmoji moves m's LINE emoji to their place in the chat list's
+// preview (previewText: perhaps after "You: ", cut after 80 characters),
+// dropping those that were cut off.
+func previewEmoji(m Message) []InlineEmoji {
+	if len(m.Emoji) == 0 {
+		return nil
+	}
+	shift := 0
+	if m.FromMe {
+		shift = utf16Len("You: ")
+	}
+	kept := m.Text
+	if r := []rune(kept); len(r) > previewLen {
+		kept = string(r[:previewLen])
+	}
+	limit := utf16Len(kept)
+	var out []InlineEmoji
+	for _, e := range m.Emoji {
+		if e.End <= limit {
+			e.Start += shift
+			e.End += shift
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// previewLen is how many characters of a message the chat list shows.
+const previewLen = 80
+
 func previewText(m Message) string {
 	text := m.Text
-	if len([]rune(text)) > 80 {
-		text = string([]rune(text)[:80]) + "…"
+	if len([]rune(text)) > previewLen {
+		text = string([]rune(text)[:previewLen]) + "…"
 	}
 	if m.FromMe {
 		return "You: " + text

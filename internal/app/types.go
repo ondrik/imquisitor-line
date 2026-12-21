@@ -43,6 +43,9 @@ type Chat struct {
 	// PreviewSticker is the ID of the last message when it is a sticker; the
 	// chat list shows it from /api/media/{id} instead of the "[Sticker]" text.
 	PreviewSticker string `json:"preview_sticker,omitempty"`
+	// PreviewEmoji are the LINE emoji in Preview (offsets in Preview, which
+	// may start with "You: "), shown as pictures as in the chat.
+	PreviewEmoji []InlineEmoji `json:"preview_emoji,omitempty"`
 	// Mentioned is set while an unread message mentions the user.
 	Mentioned bool `json:"mentioned,omitempty"`
 	// Muted chats don't notify (except mentions of the user). MutedInLINE

@@ -34,7 +34,8 @@ def chats():
         g1 = {"id": "g1", "name": "Group", "group": True, "last_time": T0 + 10**6, "preview": "hi"}
         if cfg["mutedline"]: g1.update(muted=True, muted_line=True)
         return [g1,
-                {"id": "u2", "name": "Ann", "last_time": T0, "preview": "ok"}]
+                {"id": "u2", "name": "Ann", "last_time": T0, "preview": "You: Great (wonderful)",
+                 "preview_emoji": [{"start": 11, "end": 22, "product": "p1", "emoji": "002"}]}]
     return [{"id": "z9", "name": "Other account chat", "last_time": T0, "preview": "B"}]
 
 def msgs(chat):
