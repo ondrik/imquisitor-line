@@ -74,10 +74,9 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 	if err != nil || port <= 0 || port > 65535 {
 		return errors.New("-addr needs an explicit port")
 	}
-	if dataDir == "" {
-		if dataDir, err = store.DefaultDir(); err != nil {
-			return err
-		}
+	explicitData := dataDir != ""
+	if dataDir, err = resolveDataDir(dataDir); err != nil {
+		return err
 	}
 	st, err := store.Open(dataDir)
 	if err != nil {
@@ -96,14 +95,8 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 		fmt.Println(url)
 		return nil
 	case "install-agent":
-		args := []string{"-addr", addr}
-		if flag.Lookup("data").Value.String() != "" {
-			args = append(args, "-data", dataDir)
-		}
-		if debug {
-			args = append(args, "-debug")
-		}
-		path, err := agent.Install(args, filepath.Join(dataDir, "imquisitor-line.log"))
+		args, logPath := agentArgs(addr, dataDir, explicitData, debug)
+		path, err := agent.Install(args, logPath)
 		if err != nil {
 			return err
 		}
@@ -111,7 +104,7 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 		if waitForPort(port, 15*time.Second) {
 			fmt.Println("The helper is running and will start by itself at every login.")
 		} else {
-			fmt.Println("The helper did not answer yet; see", filepath.Join(dataDir, "imquisitor-line.log"))
+			fmt.Println("The helper did not answer yet; see", logPath)
 		}
 		fmt.Println()
 		fmt.Println("Add this URL to IMquisitor as a Custom service:")
@@ -130,6 +123,29 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 	}
 	usage()
 	return fmt.Errorf("unknown command %q", command)
+}
+
+// resolveDataDir returns the data directory to use: the platform default
+// when none was given, otherwise the given one made absolute, because the
+// LaunchAgent gets it as an argument and launchd runs it from "/".
+func resolveDataDir(dataDir string) (string, error) {
+	if dataDir == "" {
+		return store.DefaultDir()
+	}
+	return filepath.Abs(dataDir)
+}
+
+// agentArgs returns the arguments and the log path of the LaunchAgent for an
+// (absolute) data directory; -data is passed only when it was given.
+func agentArgs(addr, dataDir string, explicitData, debug bool) (args []string, logPath string) {
+	args = []string{"-addr", addr}
+	if explicitData {
+		args = append(args, "-data", dataDir)
+	}
+	if debug {
+		args = append(args, "-debug")
+	}
+	return args, filepath.Join(dataDir, "imquisitor-line.log")
 }
 
 func serve(st *store.Store, secret, url string, port int, log zerolog.Logger) error {

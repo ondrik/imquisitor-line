@@ -91,8 +91,12 @@ func UnderLaunchd() bool {
 	return os.Getenv("XPC_SERVICE_NAME") == Label
 }
 
-// Install writes the plist and loads it with launchctl.
+// Install writes the plist and loads it with launchctl. launchd runs the
+// agent from "/", so logPath must be absolute (and so must paths in args).
 func Install(args []string, logPath string) (string, error) {
+	if !filepath.IsAbs(logPath) {
+		return "", fmt.Errorf("log path %q is not absolute", logPath)
+	}
 	if runtime.GOOS != "darwin" {
 		return "", errors.New("LaunchAgents are only supported on macOS")
 	}

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,5 +96,33 @@ func TestSmoke(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("qr.png before login: %d", resp.StatusCode)
+	}
+}
+
+// #65: install-agent puts -data into the LaunchAgent, which launchd runs
+// from "/": a relative -data must be stored as the absolute directory the
+// user meant, so the agent uses the same data (and secret) as the URL that
+// install-agent printed.
+func TestInstallAgentRelativeDataDir(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home) // what the user does: `cd ~ && imquisitor-line -data line-data install-agent`
+	dataDir, err := resolveDataDir("line-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, logPath := agentArgs(defaultAddr, dataDir, true, false)
+	want := filepath.Join(home, "line-data")
+	if !slices.Contains(args, want) || logPath != filepath.Join(want, "imquisitor-line.log") {
+		t.Fatalf("LaunchAgent args %q, log %q; want -data %s and the log in it", args, logPath, want)
+	}
+	if err := run("url", defaultAddr, dataDir, false, zerolog.Nop()); err != nil {
+		t.Fatal(err)
+	}
+
+	// What launchd does: run the same arguments with cwd "/".
+	t.Chdir("/")
+	i := slices.Index(args, "-data")
+	if err := run("url", defaultAddr, args[i+1], false, zerolog.Nop()); err != nil {
+		t.Fatalf("the agent can't use the data directory the user chose: %v", err)
 	}
 }
