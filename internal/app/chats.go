@@ -117,6 +117,14 @@ func (a *App) loadChats(ctx context.Context, r *run, mgr *e2ee.Manager) error {
 	a.fillChatInfo(ctx, entries)
 
 	a.mu.Lock()
+	// A run that was cancelled meanwhile (LINE ended the session, logout, a
+	// new run) must not put its snapshot back.
+	for _, c := range []context.Context{ctx, r.ctx} {
+		if c.Err() != nil {
+			a.mu.Unlock()
+			return context.Cause(c)
+		}
+	}
 	// Keep what live messages and reads changed while the snapshot was being
 	// fetched: the newer last message and preview, the higher unread count
 	// (or the live one if the chat was read since), and chats that the
@@ -195,6 +203,10 @@ func (a *App) loadPreviews(ctx context.Context, mgr *e2ee.Manager, boxes []line.
 		msg := &boxes[i].LastMessages[0]
 		m := a.convertMessage(ctx, mgr, msg, boxes[i].ID, self)
 		a.mu.Lock()
+		if ctx.Err() != nil {
+			a.mu.Unlock()
+			return
+		}
 		if e := a.chats[boxes[i].ID]; e != nil && e.lastMsgID == msg.ID {
 			e.setPreview(m)
 		}
@@ -280,6 +292,11 @@ func (a *App) refreshChat(ctx context.Context, chatID string) {
 	tmp := &chatEntry{Chat: Chat{ID: chatID, Group: isGroupMID(chatID)}}
 	a.fillChatInfo(ctx, map[string]*chatEntry{chatID: tmp})
 	a.mu.Lock()
+	if ctx.Err() != nil {
+		// The run ended meanwhile; this chat list may be a new session's.
+		a.mu.Unlock()
+		return
+	}
 	if e := a.chats[chatID]; e != nil {
 		e.Name, e.picture, e.MutedInLINE = tmp.Name, tmp.picture, tmp.MutedInLINE
 	}
