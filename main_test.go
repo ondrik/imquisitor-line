@@ -96,12 +96,3 @@ func TestSmoke(t *testing.T) {
 		t.Fatalf("qr.png before login: %d", resp.StatusCode)
 	}
 }
-
-func TestRedact(t *testing.T) {
-	if got := redact("x tok123 y tok123", "tok123"); got != "x <token> y <token>" {
-		t.Errorf("redact: %q", got)
-	}
-	if got := redact("abc", ""); got != "abc" {
-		t.Errorf("redact with no token: %q", got)
-	}
-}

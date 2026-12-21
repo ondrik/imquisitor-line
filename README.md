@@ -114,19 +114,6 @@ it too if you don't want them kept.
   highlighted. The emoji is added after the word, which stays (as in the
   LINE app). Turn suggestions off with the checkbox at the bottom of the
   emoji picker.
-- Sticker suggestions (**experimental**, usually empty): the LINE apps
-  suggest stickers from keyword dictionaries LINE doesn't document, so the
-  helper only uses keywords that a sticker pack's metadata gives per sticker.
-  The packs checked so far have none, so in practice no stickers are
-  suggested. When there are some, they show after the emoji in the same
-  strip; clicking one sends it and removes the typed word.
-  To help work out LINE's dictionary format, `imquisitor-line debug
-  suggest-dictionary` asks LINE for the dictionaries (read-only) and saves the
-  answers and files in `suggest-dump/` in the data directory; the login token
-  and your profile are not saved. LINE's gateway for the Chrome extension
-  doesn't offer these requests, so the command sends them to LINE's main
-  servers, as the open-source client CHRLINE does, after checking that they
-  accept the helper's login.
 - Links get a preview (title, description and picture) from LINE's page
   info service, as in the LINE apps.
 - Group invitations show in the chat list with Join and Decline.
