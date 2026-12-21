@@ -109,19 +109,55 @@ func newMediaStore() *mediaStore {
 		flights: make(map[string]*mediaFlight)}
 }
 
-func (s *mediaStore) put(ref *mediaRef) {
+// put registers ref and reports whether there are more than maxMediaRefs
+// refs, so some should be evicted.
+func (s *mediaStore) put(ref *mediaRef) (full bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.refs[ref.msgID]; !ok {
-		// Evict the oldest refs one at a time: the newest belong to the
-		// messages on screen.
-		for len(s.refs) >= maxMediaRefs && len(s.refOrder) > 0 {
-			delete(s.refs, s.refOrder[0])
-			s.refOrder = s.refOrder[1:]
-		}
 		s.refOrder = append(s.refOrder, ref.msgID)
 	}
 	s.refs[ref.msgID] = ref
+	return len(s.refs) > maxMediaRefs
+}
+
+// evict drops the oldest refs, except those in keep, until 90% of
+// maxMediaRefs are left (or only refs in keep are).
+func (s *mediaStore) evict(keep map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	order := s.refOrder[:0]
+	for _, id := range s.refOrder {
+		if len(s.refs) > maxMediaRefs*9/10 && !keep[id] {
+			delete(s.refs, id)
+			continue
+		}
+		order = append(order, id)
+	}
+	clear(s.refOrder[len(order):])
+	s.refOrder = order
+}
+
+// registerMedia registers ref. Over maxMediaRefs it evicts the oldest refs,
+// but not those of messages still held in a chat (Messages serves loaded
+// chats from memory and doesn't register their media again).
+func (a *App) registerMedia(ref *mediaRef) {
+	if !a.media.put(ref) {
+		return
+	}
+	keep := map[string]bool{ref.msgID: true}
+	a.mu.Lock()
+	for _, c := range a.chats {
+		for _, list := range [][]Message{c.messages, c.pending} {
+			for _, m := range list {
+				if m.Media != nil {
+					keep[m.ID] = true
+				}
+			}
+		}
+	}
+	a.mu.Unlock()
+	a.media.evict(keep)
 }
 
 func (s *mediaStore) ref(id string) *mediaRef {
@@ -320,7 +356,7 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 				stk[k] = v
 			}
 		}
-		a.media.put(&mediaRef{kind: "sticker", msgID: msg.ID, stickerURLs: urls, stickerMD: stk})
+		a.registerMedia(&mediaRef{kind: "sticker", msgID: msg.ID, stickerURLs: urls, stickerMD: stk})
 		return &MediaInfo{Kind: "sticker"}
 	default:
 		return nil
@@ -338,15 +374,14 @@ func (a *App) mediaInfoFor(msg *line.Message, body string) *MediaInfo {
 		return nil
 	}
 	ref.keys, ref.encrypted = keys, encrypted
-	a.media.put(ref)
+	a.registerMedia(ref)
 	return info
 }
 
 // Media downloads (or returns from the cache) a picture or video, or the
 // still preview of a video.
 func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, string, error) {
-	ref := a.media.ref(msgID)
-	if ref == nil || (preview && ref.kind != "video") {
+	if strings.Contains(msgID, "/") { // keys of other cached pictures
 		return nil, "", ErrUnknownMedia
 	}
 	key := msgID
@@ -355,6 +390,10 @@ func (a *App) Media(ctx context.Context, msgID string, preview bool) ([]byte, st
 	}
 	if c, ok := a.media.cached(key); ok {
 		return c.data, c.mime, nil
+	}
+	ref := a.media.ref(msgID)
+	if ref == nil || (preview && ref.kind != "video") {
+		return nil, "", ErrUnknownMedia
 	}
 	return a.media.once(ctx, key, func(ctx context.Context) ([]byte, string, error) {
 		if c, ok := a.media.cached(key); ok { // finished just now
