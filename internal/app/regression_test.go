@@ -532,3 +532,65 @@ func TestMarkReadDuringChatListReloadIsKept(t *testing.T) {
 		t.Errorf("after the reload: unread=%d, want 1 (read here during the reload, then 502 arrived)", n)
 	}
 }
+
+// #55: LINE ends the session while the chat list is loading
+// (getMessageBoxes succeeds with one chat and 3 unread, then getAllChatMids
+// answers "logged out"); the chat list and unread count must stay empty.
+func TestSessionEndedDuringChatLoad(t *testing.T) {
+	box := line.MessageBox{ID: "u2", UnreadCount: "3",
+		LastMessages: []line.Message{lineText("500", "u2", "uSelf", 1000)}}
+	f := &fakeLINE{
+		handlers: map[string]func([]byte) any{
+			"getMessageBoxes": func([]byte) any {
+				return line.MessageBoxesResponse{MessageBoxes: []line.MessageBox{box}}
+			},
+		},
+		raw: map[string]func(*http.Request) *http.Response{
+			"getAllChatMids": func(r *http.Request) *http.Response {
+				return jsonResp(r, 401, `{"code":10004,"message":"REQUEST_NEED_LOGIN"}`)
+			},
+		},
+	}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	delete(a.chats, "c1")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &run{ctx: ctx, cancel: cancel}
+	a.mu.Lock()
+	a.run = r
+	a.mu.Unlock()
+
+	_ = a.loadChats(ctx, r, nil)
+	r.bg.Wait()
+
+	st := a.Status()
+	if st.LoggedIn {
+		t.Fatal("session should have ended")
+	}
+	if n := len(a.Chats()); n != 0 || st.Unread != 0 {
+		t.Errorf("after LINE ended the session: %d chats, unread=%d, title=%q; want 0 chats, unread=0, title \"LINE\"",
+			n, st.Unread, st.Title)
+	}
+}
+
+// #55: a refresh of a chat that finishes after its run was cancelled (e.g.
+// LINE ended the session) doesn't write into the chat list.
+func TestRefreshChatAfterRunCancelledWritesNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	installFakeLINE(t, &fakeLINE{handlers: map[string]func([]byte) any{
+		"getChats": func([]byte) any {
+			cancel() // the session ends while the request is in flight
+			return line.GetChatsResponse{Chats: []line.Chat{{ChatMid: "c1", ChatName: "Old session"}}}
+		},
+	}})
+	a := newLoggedInApp(t)
+	a.mu.Lock()
+	a.chats["c1"].Name = "Family"
+	a.mu.Unlock()
+	a.refreshChat(ctx, "c1")
+	if c := chatByID(a, "c1"); c.Name != "Family" {
+		t.Errorf("refresh from a cancelled run renamed the chat to %q", c.Name)
+	}
+}
