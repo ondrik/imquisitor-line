@@ -55,6 +55,21 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // A LINE emoji in the chat list's last-message line is a picture, as in
+  // the chat, not its "(wonderful)" text.
+  async previewemoji(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      const sel = `[...document.querySelectorAll("#chats .chat")].find((c) => c.textContent.includes("Ann")).querySelector(".preview")`;
+      t.need(await p.ev(`!!(${sel})`), "Ann's chat is listed with a preview");
+      t.expect((await p.ev(`${sel}.textContent`)) === "You: Great ", `the text around the emoji is shown (got ${JSON.stringify(await p.ev(`${sel}.textContent`))})`);
+      const img = `${sel}.querySelector("img.inline-emoji")`;
+      t.expect(await p.ev(`!!${img} && ${img}.alt === "(wonderful)" && ${img}.getAttribute("src").includes("p1") && ${img}.getAttribute("src").includes("002")`),
+        `the emoji is a picture of p1/002 with its text as alt (got ${await p.ev(`${sel}.innerHTML`)})`);
+    } finally { await p.close(); }
+  },
+
   // A chat muted in the LINE app: the helper can't unmute it, so the bell is
   // dimmed, the header says so, and a click explains it instead of doing nothing.
   async linemuted(t) {

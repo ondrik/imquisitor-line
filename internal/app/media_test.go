@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"encoding/base64"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/beeper/line/pkg/line"
@@ -142,5 +144,35 @@ func TestSetPreviewSticker(t *testing.T) {
 	c.setPreview(Message{ID: "m2", Text: "hello"})
 	if c.PreviewSticker != "" || c.Preview != "hello" {
 		t.Fatalf("text preview = %q / %q", c.PreviewSticker, c.Preview)
+	}
+}
+
+func TestSetPreviewEmoji(t *testing.T) {
+	var c Chat
+	wonderful := InlineEmoji{Start: 6, End: 17, Product: "p", Emoji: "1"}
+	c.setPreview(Message{ID: "m1", FromMe: true, Text: "Great (wonderful)", Emoji: []InlineEmoji{wonderful}})
+	want := []InlineEmoji{{Start: 11, End: 22, Product: "p", Emoji: "1"}}
+	if c.Preview != "You: Great (wonderful)" || !slices.Equal(c.PreviewEmoji, want) {
+		t.Fatalf("mine: %q %+v", c.Preview, c.PreviewEmoji)
+	}
+	if got := c.Preview[11:22]; got != "(wonderful)" {
+		t.Fatalf("offsets point at %q", got)
+	}
+	c.setPreview(Message{ID: "m2", Text: "Great (wonderful)", Emoji: []InlineEmoji{wonderful}})
+	if !slices.Equal(c.PreviewEmoji, []InlineEmoji{wonderful}) {
+		t.Fatalf("theirs: %+v", c.PreviewEmoji)
+	}
+	// Cut after 80 characters (an emoji in UTF-16 is 2 units): only the
+	// first LINE emoji is still whole.
+	text := strings.Repeat("😀", 70) + "(a)(bcdefgh)"
+	first := InlineEmoji{Start: 140, End: 143, Product: "p", Emoji: "2"}
+	cut := InlineEmoji{Start: 143, End: 152, Product: "p", Emoji: "3"}
+	c.setPreview(Message{ID: "m3", Text: text, Emoji: []InlineEmoji{first, cut}})
+	if !slices.Equal(c.PreviewEmoji, []InlineEmoji{first}) {
+		t.Fatalf("cut: %+v (preview %q)", c.PreviewEmoji, c.Preview)
+	}
+	c.setPreview(Message{ID: "m4", Text: "plain"})
+	if c.PreviewEmoji != nil {
+		t.Fatalf("plain: %+v", c.PreviewEmoji)
 	}
 }
