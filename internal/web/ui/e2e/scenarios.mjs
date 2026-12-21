@@ -291,6 +291,33 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // #52: Safari/WKWebView: the Enter that confirms an IME conversion arrives
+  // after compositionend, with isComposing=false and keyCode 229. It must
+  // not send the draft.
+  async imeenter(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev(`(() => {
+        const ta = document.getElementById("text");
+        ta.focus();
+        ta.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true, data: ""}));
+        ta.value = "\\u3053\\u3093\\u306b\\u3061\\u306f";
+        ta.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data: ta.value}));
+        // WebKit order: compositionend, then keydown Enter (isComposing false, keyCode 229).
+        const e = new KeyboardEvent("keydown", {key: "Enter", code: "Enter", keyCode: 229, which: 229, isComposing: false, bubbles: true, cancelable: true});
+        ta.dispatchEvent(e);
+        return e.keyCode;
+      })()`);
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      t.expect(posts.length === 0, `the Enter confirming the IME conversion sends nothing (got ${JSON.stringify(posts)})`);
+      const v = await p.ev("document.getElementById('text').value");
+      t.expect(v === "こんにちは", `the draft keeps the converted text (got ${JSON.stringify(v)})`);
+    } finally { await p.close(); }
+  },
+
   // The emoji panel: opens from the composer, inserts a Unicode emoji at the
   // caret and puts focus back in the draft; Escape and a click outside close it.
   async emojipanel(t) {
