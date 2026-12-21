@@ -1052,10 +1052,9 @@ function onEvent(evt) {
       messages.sort((a, b) => a.time - b.time);
       renderMessages(m.from_me);
     }
-    if (evt.notify) {
-      if (chatVisible(evt.chat)) { markRead.force = true; markRead(); markRead.force = false; }
-      else notify(evt);
-    }
+    // Read what the user sees, also in a muted chat (notify is false there).
+    if (!m.from_me && chatVisible(evt.chat)) { markRead.force = true; markRead(); markRead.force = false; }
+    else if (evt.notify) notify(evt);
     break;
   }
   case "invite":
