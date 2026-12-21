@@ -701,7 +701,7 @@ async function selectChat(id, reload) {
   // Now, not after the load: the user may have gone on to the search box.
   $("text").focus();
   api("/api/chats/" + encodeURIComponent(id) + "/reads").then((r) => {
-    if (openChat && openChat.id === id) { reads = r || {}; renderMessages(false); }
+    if (openChat && openChat.id === id) { reads = r || {}; updateReads(); }
   }).catch(() => {});
   try {
     const msgs = await api("/api/chats/" + encodeURIComponent(id) + "/messages");
@@ -721,10 +721,37 @@ async function selectChat(id, reload) {
   }
 }
 
+// The open chat's message list. renderMessages builds it from scratch; events
+// (read receipts, reactions, a new or unsent message) update only the nodes
+// they concern, so a text selection or the focus in the list survives.
+const msgEls = new Map();  // message id -> {line, wrap} of the current list
+
+const dayOf = (m) => new Date(m.time).toDateString();
+// Where m goes after prev: under a new day heading, and whether it starts a
+// run of messages from one sender (which shows the name and picture).
+function placement(prev, m) {
+  const newDay = !prev || dayOf(prev) !== dayOf(m);
+  return {newDay, first: newDay || prev.from !== m.from};
+}
+function dayEl(m) {
+  return el("div", "day", new Date(m.time).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric"}));
+}
+
+// "Read" or "Read N" under an own message: readers whose read time is at or
+// after it, counted in the sorted times.
+function sortedReadTimes() { return Object.values(reads).sort((a, b) => a - b); }
+function readLabel(m, times) {
+  let lo = 0, hi = times.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] < m.time) lo = mid + 1; else hi = mid; }
+  const n = times.length - lo;
+  return !n ? "" : openChat.group ? "Read " + n : "Read";
+}
+
 function renderMessages(scroll) {
   const box = $("messages");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   box.replaceChildren();
+  msgEls.clear();
   if (!messages.length) box.append(el("div", "empty", loadingMessages ? "Loading…" : "No recent messages"));
   else if (older.more || older.loading) {
     const b = el("button", "older", older.loading ? "Loading…" : "Load earlier messages");
@@ -738,79 +765,152 @@ function renderMessages(scroll) {
   } else if (older.done) {
     box.append(el("div", "day", "Start of the conversation"));
   }
-  let lastDay = "", lastSender = "";
+  const readTimes = sortedReadTimes(), byId = new Map(messages.map((m) => [m.id, m]));
+  let prev = null;
   for (const m of messages) {
-    const day = new Date(m.time).toDateString();
-    if (day !== lastDay) {
-      box.append(el("div", "day", new Date(m.time).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric"})));
-      lastDay = day; lastSender = "";
-    }
-    const wrap = el("div", "m" + (m.from_me ? " me" : ""));
-    wrap.dataset.id = m.id;
-    const firstOfRun = m.from !== lastSender;
-    if (openChat.group && !m.from_me && firstOfRun) wrap.append(el("div", "sender", m.sender_name));
-    lastSender = m.from;
-    // Others' messages get the sender's picture, once per run of messages.
-    let line = wrap;
-    if (!m.from_me) {
-      line = el("div", "mline" + (openChat.group && firstOfRun ? " named" : ""));
-      line.append(firstOfRun ? senderAvatar(m) : el("div", "avatar msg-av spacer"), wrap);
-    }
-    const row = el("div", "row");
-    let bubble;
-    if (m.call) {
-      bubble = el("div", "bubble call" + (m.call.seconds ? "" : " missed"));
-      bubble.append(callIcon(m.call), el("span", "", m.text));
-    } else if (m.location || m.contact || m.post) {
-      bubble = el("div", "bubble");
-      bubble.append(cardEl(m));
-    } else if (m.media && m.media.kind === "audio") {
-      bubble = el("div", "bubble audio");
-      bubble.append(audioEl(m));
-    } else if (m.media && m.media.kind === "file") {
-      bubble = el("div", "bubble file");
-      bubble.append(fileCard(m));
-    } else if (m.media) {
-      bubble = el("div", "bubble media" + (m.media.kind === "sticker" ? " sticker" : ""));
-      bubble.append(mediaEl(m));
-    } else {
-      bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
-      if (m.placeholder) bubble.textContent = m.text; else bubble.append(richText(m));
-      if (m.mentions_me) bubble.classList.add("mentioned");
-    }
-    const side = el("div", "side");
-    if (m.from_me) {
-      const n = Object.values(reads).filter((t) => t >= m.time).length;
-      if (n) side.append(el("span", "read", openChat.group ? "Read " + n : "Read"));
-    }
-    side.append(el("span", "t", fmtTime(m.time)));
-    if (/^\d+$/.test(m.id)) {
-      const rb = el("button", "reply-btn", "↩");
-      rb.type = "button";
-      rb.title = "Reply";
-      rb.setAttribute("aria-label", "Reply");
-      rb.onclick = () => setReply(m);
-      const ab = el("button", "react-btn", "☺");
-      ab.type = "button";
-      ab.title = "React";
-      ab.setAttribute("aria-label", "React");
-      ab.onclick = (e) => { e.stopPropagation(); openReactPop(m, ab); };
-      const mb = el("button", "more-btn", "⋯");
-      mb.type = "button";
-      mb.title = "More";
-      mb.setAttribute("aria-label", "More actions");
-      mb.onclick = (e) => { e.stopPropagation(); openMsgMenu(m, mb); };
-      side.append(rb, ab, mb);
-    }
-    row.append(bubble, side);
-    if (m.reply_to) wrap.append(quoteEl(m.reply_to));
-    wrap.append(row);
-    if (m.reactions && m.reactions.length) wrap.append(reactionsEl(m));
-    const link = !m.placeholder && !m.media && /https?:\/\/[^\s<>"]+/.exec(m.text || "");
-    if (link) wrap.append(linkPreviewEl(link[0].replace(/[.,;:!?)\]]+$/, "")));
-    box.append(line);
+    const {newDay, first} = placement(prev, m);
+    if (newDay) box.append(dayEl(m));
+    box.append(messageEl(m, first, readTimes, byId));
+    prev = m;
   }
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// The node of one message (with the sender's picture for others' messages).
+function messageEl(m, firstOfRun, readTimes, byId) {
+  const wrap = el("div", "m" + (m.from_me ? " me" : ""));
+  wrap.dataset.id = m.id;
+  if (openChat.group && !m.from_me && firstOfRun) wrap.append(el("div", "sender", m.sender_name));
+  // Others' messages get the sender's picture, once per run of messages.
+  let line = wrap;
+  if (!m.from_me) {
+    line = el("div", "mline" + (openChat.group && firstOfRun ? " named" : ""));
+    line.append(firstOfRun ? senderAvatar(m) : el("div", "avatar msg-av spacer"), wrap);
+  }
+  const row = el("div", "row");
+  let bubble;
+  if (m.call) {
+    bubble = el("div", "bubble call" + (m.call.seconds ? "" : " missed"));
+    bubble.append(callIcon(m.call), el("span", "", m.text));
+  } else if (m.location || m.contact || m.post) {
+    bubble = el("div", "bubble");
+    bubble.append(cardEl(m));
+  } else if (m.media && m.media.kind === "audio") {
+    bubble = el("div", "bubble audio");
+    bubble.append(audioEl(m));
+  } else if (m.media && m.media.kind === "file") {
+    bubble = el("div", "bubble file");
+    bubble.append(fileCard(m));
+  } else if (m.media) {
+    bubble = el("div", "bubble media" + (m.media.kind === "sticker" ? " sticker" : ""));
+    bubble.append(mediaEl(m));
+  } else {
+    bubble = el("div", "bubble" + (m.placeholder ? " ph" : ""));
+    if (m.placeholder) bubble.textContent = m.text; else bubble.append(richText(m));
+    if (m.mentions_me) bubble.classList.add("mentioned");
+  }
+  const side = el("div", "side");
+  const read = m.from_me && readLabel(m, readTimes);
+  if (read) side.append(el("span", "read", read));
+  side.append(el("span", "t", fmtTime(m.time)));
+  if (/^\d+$/.test(m.id)) {
+    const rb = el("button", "reply-btn", "↩");
+    rb.type = "button";
+    rb.title = "Reply";
+    rb.setAttribute("aria-label", "Reply");
+    rb.onclick = () => setReply(m);
+    const ab = el("button", "react-btn", "☺");
+    ab.type = "button";
+    ab.title = "React";
+    ab.setAttribute("aria-label", "React");
+    ab.onclick = (e) => { e.stopPropagation(); openReactPop(m, ab); };
+    const mb = el("button", "more-btn", "⋯");
+    mb.type = "button";
+    mb.title = "More";
+    mb.setAttribute("aria-label", "More actions");
+    mb.onclick = (e) => { e.stopPropagation(); openMsgMenu(m, mb); };
+    side.append(rb, ab, mb);
+  }
+  row.append(bubble, side);
+  if (m.reply_to) wrap.append(quoteEl(m.reply_to, byId));
+  wrap.append(row);
+  if (m.reactions && m.reactions.length) wrap.append(reactionsEl(m));
+  const link = !m.placeholder && !m.media && /https?:\/\/[^\s<>"]+/.exec(m.text || "");
+  if (link) wrap.append(linkPreviewEl(link[0].replace(/[.,;:!?)\]]+$/, "")));
+  msgEls.set(m.id, {line, wrap});
+  return line;
+}
+
+// Whether m's node is in the shown list.
+function shown(m) {
+  const e = m && msgEls.get(m.id);
+  return !!e && e.line.isConnected;
+}
+
+// Keeps the list scrolled to the bottom if it was.
+function keepingBottom(fn) {
+  const box = $("messages");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  fn();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// Adds a message to the open chat: appended in place when it is the newest.
+function addMessage(m, scroll) {
+  const prev = messages[messages.length - 1];
+  messages.push(m);
+  if (!shown(prev) || m.time < prev.time) {
+    messages.sort((a, b) => a.time - b.time);
+    renderMessages(scroll);
+    return;
+  }
+  const box = $("messages");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const {newDay, first} = placement(prev, m);
+  if (newDay) box.append(dayEl(m));
+  box.append(messageEl(m, first, sortedReadTimes(), null));
+  if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// Removes an unsent message; in place unless that changes its neighbours
+// (a day heading left alone, the next message's name and picture, a quote).
+function removeMessage(id) {
+  const i = messages.findIndex((x) => x.id === id);
+  if (i < 0) return;
+  const [m] = messages.splice(i, 1);
+  const prev = messages[i - 1], next = messages[i], here = placement(prev, m);
+  if (!shown(m) || !messages.length || (here.newDay && (!next || placement(m, next).newDay)) ||
+      (next && placement(prev, next).first !== placement(m, next).first) || messages.some((x) => x.reply_to === id)) {
+    renderMessages(false);
+    return;
+  }
+  msgEls.get(id).line.remove();
+  msgEls.delete(id);
+}
+
+// Updates the "Read N" labels of the shown own messages.
+function updateReads() {
+  const times = sortedReadTimes();
+  for (const m of messages) {
+    if (!m.from_me || !shown(m)) continue;
+    const side = msgEls.get(m.id).wrap.querySelector(":scope > .row > .side"), label = readLabel(m, times);
+    let span = side.querySelector(":scope > .read");
+    if (!label) { if (span) span.remove(); continue; }
+    if (!span) { span = el("span", "read"); side.prepend(span); }
+    if (span.textContent !== label) span.textContent = label;
+  }
+}
+
+// Shows a message's changed reactions.
+function updateReactions(m) {
+  if (!shown(m)) { renderMessages(false); return; }
+  const wrap = msgEls.get(m.id).wrap, old = wrap.querySelector(":scope > .reacts");
+  const now = m.reactions && m.reactions.length ? reactionsEl(m) : null;
+  keepingBottom(() => {
+    if (old && now) old.replaceWith(now);
+    else if (old) old.remove();
+    else if (now) wrap.querySelector(":scope > .row").after(now);
+  });
 }
 
 // Media elements are kept across re-renders so videos keep playing and
@@ -1047,11 +1147,7 @@ function onEvent(evt) {
   case "unread": setTitle(evt.title); break;
   case "message": {
     const m = evt.message;
-    if (openChat && openChat.id === evt.chat && !messages.some((x) => x.id === m.id)) {
-      messages.push(m);
-      messages.sort((a, b) => a.time - b.time);
-      renderMessages(m.from_me);
-    }
+    if (openChat && openChat.id === evt.chat && !messages.some((x) => x.id === m.id)) addMessage(m, m.from_me);
     // Read what the user sees, also in a muted chat (notify is false there).
     if (!m.from_me && chatVisible(evt.chat)) { markRead.force = true; markRead(); markRead.force = false; }
     else if (evt.notify) notify(evt);
@@ -1066,13 +1162,13 @@ function onEvent(evt) {
     }
     break;
   case "read":
-    if (openChat && openChat.id === evt.chat) { reads = evt.reads || {}; renderMessages(false); }
+    if (openChat && openChat.id === evt.chat) { reads = evt.reads || {}; updateReads(); }
     break;
   case "reaction": {
     const m = openChat && openChat.id === evt.chat && messages.find((x) => x.id === evt.id);
     if (m) {
       m.reactions = evt.reactions || [];
-      renderMessages(false);
+      updateReactions(m);
     }
     if (evt.notify && !chatVisible(evt.chat) && "Notification" in window) {
       try {
@@ -1083,10 +1179,7 @@ function onEvent(evt) {
     break;
   }
   case "unsend":
-    if (openChat && openChat.id === evt.chat) {
-      messages = messages.filter((x) => x.id !== evt.id);
-      renderMessages(false);
-    }
+    if (openChat && openChat.id === evt.chat) removeMessage(evt.id);
     break;
   }
 }
@@ -1597,7 +1690,7 @@ async function sendSticker(pack, sticker) {
     if (body.reply_to && replyTarget && replyTarget.id === body.reply_to) clearReply();
     rememberSticker(pack, sticker);
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
-      messages.push(m); renderMessages(true);
+      addMessage(m, true);
     }
   } catch (err) {
     $("send-error").textContent = "Sticker not sent: " + err.message;
@@ -2221,9 +2314,9 @@ function clearReply() {
   $("reply-bar").classList.add("hidden");
 }
 
-function quoteEl(id) {
+function quoteEl(id, byId) {
   const q = el("div", "quote");
-  const orig = messages.find((x) => x.id === id);
+  const orig = byId ? byId.get(id) : messages.find((x) => x.id === id);
   if (orig) {
     q.append(el("div", "q-name", senderLabel(orig)), el("div", "q-text", snippet(orig)));
     q.title = "Show the original message";
@@ -2385,7 +2478,7 @@ async function send(e) {
   try {
     const m = await api("/api/chats/" + encodeURIComponent(id) + "/send", body);
     if (openChat && openChat.id === id && !messages.some((x) => x.id === m.id)) {
-      messages.push(m); renderMessages(true);
+      addMessage(m, true);
     }
   } catch (err) {
     if (openChat && openChat.id === id) {
@@ -2461,11 +2554,7 @@ async function pumpUploads() {
       try {
         const m = await uploadFile(u);
         uploads.splice(uploads.indexOf(u), 1);
-        if (openChat && openChat.id === u.chat && !messages.some((x) => x.id === m.id)) {
-          messages.push(m);
-          messages.sort((a, b) => a.time - b.time);
-          renderMessages(true);
-        }
+        if (openChat && openChat.id === u.chat && !messages.some((x) => x.id === m.id)) addMessage(m, true);
       } catch (err) {
         u.state = "failed"; u.error = err.message; u.file = null;
       }
