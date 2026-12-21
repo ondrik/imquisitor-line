@@ -698,6 +698,8 @@ async function selectChat(id, reload) {
     $("messages").replaceChildren(inviteCard(chat));
     return;
   }
+  // Now, not after the load: the user may have gone on to the search box.
+  $("text").focus();
   api("/api/chats/" + encodeURIComponent(id) + "/reads").then((r) => {
     if (openChat && openChat.id === id) { reads = r || {}; renderMessages(false); }
   }).catch(() => {});
@@ -717,7 +719,6 @@ async function selectChat(id, reload) {
     if (openChat && openChat.id === id) { loadingMessages = false; loadFailed = true; }
     $("messages").replaceChildren(el("div", "empty error", "Could not load messages: " + e.message));
   }
-  $("text").focus();
 }
 
 function renderMessages(scroll) {

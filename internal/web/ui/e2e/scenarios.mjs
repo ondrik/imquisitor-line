@@ -318,6 +318,24 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // #68: typing in the chat search box while a chat is still loading: the
+  // search box keeps the focus, nothing ends up in the message draft.
+  async focussteal(t) {
+    await reset(t, "msgdelay=1500");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1'); 1");            // starts the slow /messages load
+      await p.ev("document.getElementById('search').focus(); 1");
+      await p.type("An");
+      await sleep(2500);                            // the load finishes
+      await p.type("n");
+      const st = JSON.parse(await p.ev(`JSON.stringify({active: document.activeElement.id, search: document.getElementById("search").value, draft: document.getElementById("text").value})`));
+      t.expect(st.active === "search", `the search box keeps the focus (got ${JSON.stringify(st.active)})`);
+      t.expect(st.search === "Ann", `the search box has "Ann" (got ${JSON.stringify(st.search)})`);
+      t.expect(st.draft === "", `the message draft is empty (got ${JSON.stringify(st.draft)})`);
+    } finally { await p.close(); }
+  },
+
   // The emoji panel: opens from the composer, inserts a Unicode emoji at the
   // caret and puts focus back in the draft; Escape and a click outside close it.
   async emojipanel(t) {
