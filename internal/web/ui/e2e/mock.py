@@ -7,7 +7,8 @@
 # Control endpoints:
 #   GET  /ctl/config?key=val...  msgdelay, readsdelay (ms), nmsgs, links (0/1), account (A/B),
 #                                mutedline (0/1: g1 is muted in the LINE app),
-#                                senddelay (ms), sendfail (0/1: /send answers 502)
+#                                senddelay (ms), sendfail (0/1: /send answers 502),
+#                                hide (a message id /messages leaves out, as if unsent unnoticed)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
@@ -21,7 +22,7 @@ ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
 cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0,
-       "senddelay": 0, "sendfail": 0}
+       "senddelay": 0, "sendfail": 0, "hide": 0}
 state = {"logged_in": True}
 log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0}
 lock = threading.Lock()
@@ -46,7 +47,7 @@ def msgs(chat):
         text = ("see https://example.com/page%d" % i) if cfg["links"] else ("old message %d" % i)
         out.append({"id": str(i), "chat": chat, "from": "u2" if i % 2 else "me", "from_me": i % 2 == 0,
                     "sender_name": "Ann" if i % 2 else "You", "time": T0 + i * 1000, "text": text})
-    return out
+    return [m for m in out if m["id"] != str(cfg["hide"])]
 
 def older(chat):
     return {"messages": [{"id": str(9000 + i), "chat": chat, "from": "u2", "sender_name": "Ann",
