@@ -594,3 +594,78 @@ func TestRefreshChatAfterRunCancelledWritesNothing(t *testing.T) {
 		t.Errorf("refresh from a cancelled run renamed the chat to %q", c.Name)
 	}
 }
+
+// #46: a transient error while refreshing a group must not rename it to
+// "Group", drop its avatar or unmute it.
+func TestRefreshChatFailureKeepsGroupInfo(t *testing.T) {
+	installFakeLINE(t, &fakeLINE{raw: map[string]func(*http.Request) *http.Response{
+		"getChats": func(r *http.Request) *http.Response {
+			return jsonResp(r, 503, `{"code":1,"message":"unavailable"}`)
+		},
+	}})
+	a := newLoggedInApp(t)
+	a.mu.Lock()
+	a.chats["c1"].Name, a.chats["c1"].picture, a.chats["c1"].MutedInLINE = "Family", "/0hAbc", true
+	a.mu.Unlock()
+
+	a.refreshChat(t.Context(), "c1")
+
+	c := chatByID(a, "c1")
+	if c.Name != "Family" || !c.HasAvatar || !c.Muted {
+		t.Errorf("failed refresh overwrote the group: name=%q has_avatar=%v muted=%v, want %q, true, true", c.Name, c.HasAvatar, c.Muted, "Family")
+	}
+}
+
+// #46: the same for a 1:1 chat whose contact can't be fetched.
+func TestRefreshChatFailureKeepsContact(t *testing.T) {
+	installFakeLINE(t, &fakeLINE{raw: map[string]func(*http.Request) *http.Response{
+		"getContactsV2": func(r *http.Request) *http.Response {
+			return jsonResp(r, 503, `{"code":1,"message":"unavailable"}`)
+		},
+	}})
+	a := newLoggedInApp(t)
+	a.mu.Lock()
+	a.contacts["u2"] = contact{name: "Bob", picture: "/0hBob"}
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob"}, picture: "/0hBob"}
+	a.mu.Unlock()
+
+	a.refreshChat(t.Context(), "u2")
+
+	c := chatByID(a, "u2")
+	if c.Name != "Bob" || !c.HasAvatar || a.contactName("u2") != "Bob" {
+		t.Errorf("failed refresh overwrote the contact: chat name=%q has_avatar=%v contact=%q, want Bob", c.Name, c.HasAvatar, a.contactName("u2"))
+	}
+}
+
+// #46: a chat-list reload whose group batch fails keeps the groups' names,
+// avatars and LINE mute state.
+func TestChatListReloadFailureKeepsGroupInfo(t *testing.T) {
+	f := &fakeLINE{
+		handlers: map[string]func([]byte) any{
+			"getAllChatMids": func([]byte) any { return line.GetAllChatMidsResponse{MemberChatMids: []string{"c1", "c2"}} },
+		},
+		raw: map[string]func(*http.Request) *http.Response{
+			"getChats": func(r *http.Request) *http.Response {
+				return jsonResp(r, 503, `{"code":1,"message":"unavailable"}`)
+			},
+		},
+	}
+	installFakeLINE(t, f)
+	a := newLoggedInApp(t)
+	a.mu.Lock()
+	a.chats["c1"].Name, a.chats["c1"].picture, a.chats["c1"].MutedInLINE = "Family", "/0hAbc", true
+	a.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &run{ctx: ctx, cancel: cancel}
+	if err := a.loadChats(ctx, r, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.bg.Wait()
+	if c := chatByID(a, "c1"); c.Name != "Family" || !c.HasAvatar || !c.Muted {
+		t.Errorf("failed reload overwrote the group: name=%q has_avatar=%v muted=%v, want %q, true, true", c.Name, c.HasAvatar, c.Muted, "Family")
+	}
+	if c := chatByID(a, "c2"); c == nil || c.Name != "Group" {
+		t.Errorf("a new group whose info couldn't be fetched: %+v, want the name \"Group\"", c)
+	}
+}
