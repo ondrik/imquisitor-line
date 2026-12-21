@@ -41,9 +41,12 @@ const (
 	// thumbnailMaxDim is the longest side of the preview of an encrypted picture.
 	thumbnailMaxDim     = 1280
 	defaultMediaFlowTTL = 6 * time.Hour
-	obsUploadTimeout    = 5 * time.Minute
 	maxFileNameLength   = 200
 )
+
+// obsUploadIdleTimeout aborts an OBS upload that has made no progress (sent
+// no data, or got no response after sending it all) for this long.
+var obsUploadIdleTimeout = time.Minute
 
 // attachment is a file prepared for sending.
 type attachment struct {
@@ -384,10 +387,86 @@ func (a *App) useE2EEMediaFlow(ctx context.Context, chatID string, contentType i
 }
 
 // uploadClient sets a timeout for OBS uploads (the library's OBS client has
-// none and its upload calls take no context).
+// none and its upload calls take no context). It is reset by progress, not
+// a total deadline: a 50 MB file on a slow uplink takes many minutes.
 func uploadClient(c *line.Client) *line.Client {
-	c.OBSClient = &http.Client{Timeout: obsUploadTimeout}
+	var base http.RoundTripper
+	if c.OBSClient != nil {
+		base = c.OBSClient.Transport
+	}
+	c.OBSClient = &http.Client{Transport: idleTimeoutTransport{base: base, idle: obsUploadIdleTimeout}}
 	return c
+}
+
+var errUploadStalled = errors.New("upload made no progress")
+
+// idleTimeoutTransport cancels a request when neither its body nor the
+// response body has moved for idle (and while waiting for the response).
+type idleTimeoutTransport struct {
+	base http.RoundTripper // nil: http.DefaultTransport
+	idle time.Duration
+}
+
+func (t idleTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	ctx, cancel := context.WithCancelCause(req.Context())
+	timer := time.AfterFunc(t.idle, func() {
+		cancel(fmt.Errorf("%w for %s", errUploadStalled, t.idle))
+	})
+	touch := func() { timer.Reset(t.idle) }
+	stop := func() { timer.Stop(); cancel(nil) }
+	req = req.Clone(ctx)
+	if req.Body != nil && req.Body != http.NoBody {
+		req.Body = progressReader{req.Body, touch}
+		if getBody := req.GetBody; getBody != nil {
+			req.GetBody = func() (io.ReadCloser, error) {
+				b, err := getBody()
+				if err != nil {
+					return nil, err
+				}
+				return progressReader{b, touch}, nil
+			}
+		}
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil {
+		stop()
+		if cause := context.Cause(ctx); errors.Is(cause, errUploadStalled) {
+			err = fmt.Errorf("%w: %w", cause, err)
+		}
+		return nil, err
+	}
+	resp.Body = progressBody{progressReader{resp.Body, touch}, stop}
+	return resp, nil
+}
+
+// progressReader calls touch after every read that returned data.
+type progressReader struct {
+	io.ReadCloser
+	touch func()
+}
+
+func (r progressReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.touch()
+	}
+	return n, err
+}
+
+// progressBody stops the idle timer when the response body is closed.
+type progressBody struct {
+	progressReader
+	stop func()
+}
+
+func (b progressBody) Close() error {
+	err := b.progressReader.Close()
+	b.stop()
+	return err
 }
 
 // SendFile sends a picture or a file. Pictures LINE can show (see
@@ -454,7 +533,18 @@ func (a *App) SendFile(ctx context.Context, chatID, name string, data []byte) (*
 		if err := a.call(ctx, func(c *line.Client) error {
 			return uploadClient(c).UploadOBSPlain(att.data, sent.ID, obsType)
 		}); err != nil {
-			return nil, fmt.Errorf("the message was sent, but the attachment failed to upload: %w", err)
+			// Don't leave the recipient a message whose content never
+			// arrives: unsend it (even if the request was cancelled).
+			uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			seq := a.nextReqSeq(false)
+			if errUnsend := a.call(uctx, func(c *line.Client) error { return c.UnsendMessage(seq, sent.ID) }); errUnsend != nil {
+				a.log.Warn().Str("error", sanitizeError(errUnsend)).Msg("Failed to unsend a message whose attachment failed to upload")
+				return nil, fmt.Errorf("the message was sent, but the attachment failed to upload, and unsending the message failed; "+
+					"the recipient sees an empty attachment: %w", err)
+			}
+			a.removeMessage(o.chatID, sent.ID, false)
+			return nil, fmt.Errorf("the attachment failed to upload, so the message was unsent: %w", err)
 		}
 	}
 
