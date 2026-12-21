@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,9 @@ func (f *fakeBackend) Status() app.Status {
 }
 func (f *fakeBackend) Chats() []app.Chat {
 	return []app.Chat{{ID: "u1", Name: "Alice"}, {ID: "u1_x-y:z", Name: "Odd ID"}}
+}
+func (f *fakeBackend) HasChat(id string) bool {
+	return slices.ContainsFunc(f.Chats(), func(c app.Chat) bool { return c.ID == id })
 }
 func (f *fakeBackend) Messages(context.Context, string) ([]app.Message, error) {
 	return []app.Message{{ID: "m1", Text: "hi"}}, nil

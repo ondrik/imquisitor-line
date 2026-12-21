@@ -558,3 +558,11 @@ func TestLinkImageDoesNotFollowRedirectOffLINE(t *testing.T) {
 		t.Errorf("redirect within LINE's hosts: %q, %v", data, err)
 	}
 }
+
+// #64: HasChat is the cheap existence check the server uses per request.
+func TestHasChat(t *testing.T) {
+	a := newReactionTestApp(t)
+	if !a.HasChat("c1") || a.HasChat("nope") {
+		t.Errorf("HasChat(c1) = %v, HasChat(nope) = %v", a.HasChat("c1"), a.HasChat("nope"))
+	}
+}

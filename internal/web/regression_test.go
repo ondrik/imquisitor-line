@@ -6,9 +6,11 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -46,5 +48,53 @@ func TestMediaNotServedAsActiveContent(t *testing.T) {
 		if w.Code == http.StatusOK && active && !strings.Contains(csp, "sandbox") && !strings.HasPrefix(cd, "attachment") {
 			t.Errorf("%s served inline as %q on the app origin without a sandbox CSP (CSP %q, Content-Disposition %q)", c.mime, ct, csp, cd)
 		}
+	}
+}
+
+// manyChats is fakeBackend with n chats; it counts how many chat rows
+// Chats() builds in total.
+type manyChats struct {
+	*fakeBackend
+	chats []app.Chat
+	ids   map[string]bool
+	rows  atomic.Int64
+}
+
+func (m *manyChats) Chats() []app.Chat {
+	m.rows.Add(int64(len(m.chats)))
+	return append([]app.Chat(nil), m.chats...)
+}
+
+func (m *manyChats) HasChat(id string) bool { return m.ids[id] }
+
+func (m *manyChats) Avatar(context.Context, string) ([]byte, string, error) {
+	return []byte("\x89PNG"), "image/png", nil
+}
+
+// #64: loading the chat list makes the UI fetch one avatar per chat.
+// Checking that the chat exists must not rebuild the whole chat list for
+// every request.
+func TestAvatarRequestsDoNotRebuildChatList(t *testing.T) {
+	const n = 1000
+	m := &manyChats{fakeBackend: &fakeBackend{hub: app.NewHub()}, ids: map[string]bool{}}
+	for i := range n {
+		id := fmt.Sprintf("u%d", i)
+		m.chats = append(m.chats, app.Chat{ID: id, HasAvatar: true})
+		m.ids[id] = true
+	}
+	s := New(m, testSecret, testPort, zerolog.Nop())
+	for _, c := range m.chats {
+		rec := do(s, http.MethodGet, "/api/avatar/"+c.ID, "127.0.0.1:29999",
+			func(r *http.Request) { r.AddCookie(cookie()) })
+		if rec.Code != http.StatusOK {
+			t.Fatalf("avatar %s: %d", c.ID, rec.Code)
+		}
+	}
+	if rec := do(s, http.MethodGet, "/api/avatar/u-unknown", "127.0.0.1:29999",
+		func(r *http.Request) { r.AddCookie(cookie()) }); rec.Code != http.StatusNotFound {
+		t.Errorf("avatar of an unknown chat: %d, want 404", rec.Code)
+	}
+	if got := m.rows.Load(); got > 2*n {
+		t.Fatalf("%d avatar requests built %d chat rows (O(n^2)); want O(n)", n, got)
 	}
 }

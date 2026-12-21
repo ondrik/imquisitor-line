@@ -177,6 +177,14 @@ func (a *App) Status() Status {
 	return st
 }
 
+// HasChat reports whether id is a chat in the chat list.
+func (a *App) HasChat(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.chats[id]
+	return ok
+}
+
 // Chats returns the chat list, most recent first.
 func (a *App) Chats() []Chat {
 	a.mu.Lock()
