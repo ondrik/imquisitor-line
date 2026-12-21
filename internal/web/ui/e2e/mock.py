@@ -6,7 +6,8 @@
 # Usage: python3 mock.py [--port N] [--html FILE]      (port 0 = pick a free one)
 # Control endpoints:
 #   GET  /ctl/config?key=val...  msgdelay, readsdelay (ms), nmsgs, links (0/1), account (A/B),
-#                                mutedline (0/1: g1 is muted in the LINE app)
+#                                mutedline (0/1: g1 is muted in the LINE app),
+#                                senddelay (ms), sendfail (0/1: /send answers 502)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
@@ -19,7 +20,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
-cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0}
+cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0,
+       "senddelay": 0, "sendfail": 0}
 state = {"logged_in": True}
 log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0}
 lock = threading.Lock()
@@ -146,6 +148,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/logout":
             state["logged_in"] = False; return self.send(status())
         if p.endswith("/send"):
+            time.sleep(cfg["senddelay"] / 1000)
+            if cfg["sendfail"]: return self.send({"error": "LINE said no"}, code=502)
             return self.send({"id": "s%d" % len(log["posts"]), "chat": p.split("/")[3], "from": "me", "from_me": True,
                               "sender_name": "You", "time": int(time.time() * 1000), "text": (b or {}).get("text", ""),
                               "emoji": (b or {}).get("emoji") or []})
