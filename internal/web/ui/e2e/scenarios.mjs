@@ -596,6 +596,51 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // #66: a text selection in a message survives read receipts, reactions,
+  // new messages and unsends elsewhere in the chat, and the list updated in
+  // place looks the same as one rendered from scratch.
+  async keepselection(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await sleep(300);
+      const sel = `(() => { const w = document.createTreeWalker(document.getElementById("messages"), NodeFilter.SHOW_TEXT);
+        let n; while ((n = w.nextNode())) if (n.data.includes("old message 2")) break;
+        const r = document.createRange(); r.selectNodeContents(n);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); })()`;
+      const kept = async (what) => {
+        const got = await p.ev("getSelection().toString()");
+        t.expect(got.includes("old message 2"), `selection survives ${what} (got ${JSON.stringify(got)})`);
+        await p.ev(sel);
+      };
+      t.need((await p.ev(sel)).includes("old message 2"), "text of a message is selected");
+      await t.ctl("/ctl/push", {type: "read", chat: "g1", reads: {u2: T0 + 9000}});
+      await sleep(300);
+      await kept(`a "read" event`);
+      t.expect((await p.ev(`document.querySelector('.m[data-id="2"] .read')?.textContent`)) === "Read 1", "message 2 says Read 1");
+      await t.ctl("/ctl/push", {type: "reaction", chat: "g1", id: "1", reactions: [{from: "u2", type: 2}]});
+      await sleep(300);
+      await kept(`a "reaction" event on another message`);
+      t.expect(await p.ev(`!!document.querySelector('.m[data-id="1"] .reacts .react-chip')`), "message 1 shows the reaction");
+      await t.ctl("/ctl/push", {type: "message", chat: "g1", message: {id: "4", chat: "g1", from: "u2", sender_name: "Ann", time: T0 + 4000, text: "live four"}});
+      await sleep(300);
+      await kept("a new message");
+      await t.ctl("/ctl/push", {type: "unsend", chat: "g1", id: "1"});
+      await sleep(300);
+      await kept("unsending another message");
+      const text = await p.ev(TEXT);
+      t.expect(text.includes("live four") && !text.includes("old message 1"), `the new message is shown, the unsent one gone (got ${JSON.stringify(text.slice(0, 200))})`);
+      const same = `(() => { const box = document.getElementById("messages"), a = box.innerHTML; renderMessages(false); return a === box.innerHTML; })()`;
+      t.expect(await p.ev(same), "the list updated in place is the same as one rendered from scratch");
+      // Unsending 3 makes 4 the first of Ann's run; a message on a later day gets a day heading.
+      await t.ctl("/ctl/push", {type: "unsend", chat: "g1", id: "3"});
+      await t.ctl("/ctl/push", {type: "message", chat: "g1", message: {id: "5", chat: "g1", from: "me", from_me: true, sender_name: "You", time: T0 + 3 * 86400000, text: "days later"}});
+      await sleep(300);
+      t.expect(await p.ev(same), "also after an unsend that regroups and a message on a new day");
+    } finally { await p.close(); }
+  },
+
   // #69: a message unsent while the event stream was down is gone after the
   // reconnect; a message just sent here (newer than the fetched page) stays.
   async unsendwhiledown(t) {
