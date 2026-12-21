@@ -123,7 +123,10 @@ it too if you don't want them kept.
   To help work out LINE's dictionary format, `imquisitor-line debug
   suggest-dictionary` asks LINE for the dictionaries (read-only) and saves the
   answers and files in `suggest-dump/` in the data directory; the login token
-  is not saved.
+  and your profile are not saved. LINE's gateway for the Chrome extension
+  doesn't offer these requests, so the command sends them to LINE's main
+  servers, as the open-source client CHRLINE does, after checking that they
+  accept the helper's login.
 - Links get a preview (title, description and picture) from LINE's page
   info service, as in the LINE apps.
 - Group invitations show in the chat list with Join and Decline.
