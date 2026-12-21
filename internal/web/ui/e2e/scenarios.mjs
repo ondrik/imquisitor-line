@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&stickersuggest=1");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -316,54 +316,6 @@ export const scenarios = {
       await p.key("Escape", "Escape", 27);
       await val("love");
       t.expect(!(await p.ev(visible("suggest"))), "no strip when suggestions are off");
-    } finally { await p.close(); }
-  },
-
-  // Sticker suggestions (experimental): owned stickers from
-  // /api/stickers/suggest come after the emoji, behind a separator; Tab still
-  // picks an emoji; clicking a sticker sends it and removes the typed word.
-  // When the helper says there are no sticker keywords, it isn't asked again.
-  async suggeststicker(t) {
-    await reset(t, "stickersuggest=0");
-    const p = await t.launch();
-    try {
-      await p.ev("localStorage.clear(); selectChat('g1')");
-      await p.ev("document.getElementById('text').focus(); 1");
-      await p.type("cake");
-      await sleep(700);
-      await p.type(" party");
-      await sleep(700);
-      let asked = (await t.ctl("/ctl/log")).suggest;
-      t.expect(JSON.stringify(asked) === JSON.stringify(["cake"]), `without sticker keywords the helper is asked once (got ${JSON.stringify(asked)})`);
-      t.expect((await p.ev(`document.querySelectorAll("#suggest button.sticker").length`)) === 0, "and no sticker is offered");
-      await t.ctl("/ctl/config?stickersuggest=1");
-      await p.ev("stickerSuggestOff = 0; document.getElementById('text').value = ''; 1");
-      await p.type("so happy");
-      let ok = false;
-      for (let i = 0; i < 50 && !ok; i++) {
-        ok = await p.ev(`!!document.querySelector("#suggest button.sticker img")`);
-        if (!ok) await sleep(100);
-      }
-      t.need(ok, "typing \"happy\" offers the owned sticker");
-      const kinds = await p.ev(`[...document.getElementById("suggest").children].map((b) => b.classList.contains("sep") ? "|" : b.classList.contains("sticker") ? "S" : "E").join("")`);
-      t.expect(/^E+\|S$/.test(kinds), `emoji first, then a separator and the sticker (got ${kinds})`);
-      t.expect((await p.ev(`document.querySelector("#suggest button.sticker img").getAttribute("src")`)) === "/api/sticker/1A/5", "the sticker's picture");
-      await p.ev(`document.querySelector("#suggest button.sticker").dispatchEvent(new MouseEvent("mousedown", {bubbles: true, cancelable: true})); 1`);
-      await sleep(500);
-      const sends = async () => (await t.ctl("/ctl/log")).posts.filter((x) => /\/(send|sticker)$/.test(x.path));
-      const posts = await sends();
-      t.expect(posts.length === 1 && posts[0].path === "/api/chats/g1/sticker" && posts[0].body.pack === "1A" && posts[0].body.sticker === "5",
-        `clicking sends the sticker, nothing else (got ${JSON.stringify(posts)})`);
-      t.expect((await p.ev("document.getElementById('text').value")) === "so", `the typed word is removed (got ${JSON.stringify(await p.ev("document.getElementById('text').value"))})`);
-      t.expect(!(await p.ev(visible("suggest"))), "the strip is hidden");
-      await p.type(" happy");
-      for (let i = 0; i < 30; i++) { if (await p.ev(`!!document.querySelector("#suggest button.sticker")`)) break; await sleep(100); }
-      await p.key("Tab", "Tab", 9);
-      await sleep(300);
-      t.expect((await sends()).length === 1, "Tab does not send a sticker");
-      t.expect(/^so happy \S+$/u.test(await p.ev("document.getElementById('text').value")), "Tab adds the first emoji");
-      asked = (await t.ctl("/ctl/log")).suggest;
-      t.expect(asked.filter((x) => x === "happy").length === 1, `a word is asked for once (got ${JSON.stringify(asked)})`);
     } finally { await p.close(); }
   },
 

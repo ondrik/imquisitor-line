@@ -83,7 +83,6 @@ There are no binaries; Homebrew builds from the tag.
 | `main.go` | Commands (`serve`, `url`, `install-agent`, `uninstall-agent`), flags, startup; exits when the binary is replaced (upgrade) or, when started by IMquisitor (`IMQUISITOR_HELPER=1`), when IMquisitor is gone |
 | `internal/store` | Data directory, `session.json` (tokens, certificate, exported E2EE keys, op revision, muted chats), the secret for the URL key. Mode 0700/0600 |
 | `internal/agent` | Optional macOS LaunchAgent |
-| `internal/suggestdump`, `debug.go` | `debug suggest-dictionary`: asks LINE's ShopService for sticker suggestion dictionaries and saves the answers, to study their undocumented format. The Chrome gateway answers 404 for these, so it speaks Thrift Compact (`compact.go`, schema-less decoder) to the legy servers at `/TSHOP4`, after a `getProfile` login check at `/S4`. Not used by the server |
 | `internal/web/server.go` | HTTP server: security checks, JSON API, server-sent events (`/api/events`) |
 | `internal/web/ui/index.html` | The whole web UI: one file, plain JS, no build step, no external resources |
 | `internal/app/app.go`, `types.go` | `App` state (chats, contacts, caches), the types the UI sees (`Chat`, `Message`, `Event`) |
@@ -96,7 +95,6 @@ There are no binaries; Homebrew builds from the tag.
 | `internal/app/send.go`, `sendfile.go` | Sending text (E2EE or plain), replies, mentions; pictures and files (E2EE/plain media flows, ZIP fallback) |
 | `internal/app/media.go` | Media references, download/decrypt, in-memory cache (200 MB) |
 | `internal/app/mentions.go`, `reactions.go`, `stickers.go`, `emoji.go`, `rich.go` | Mentions; reactions (incl. LINE emoji table from the connector); sticker packs and sending; owned LINE emoji packs and LINE emoji in sent text (REPLACE/STICON_OWNERSHIP); inline emoji, locations, contacts, posts |
-| `internal/app/stickersuggest.go` | Experimental sticker suggestions for a typed word (`/api/stickers/suggest`): only per-sticker keywords from packs' productInfo.meta, as LINE's suggestion dictionaries are undocumented; the comment at the top has the findings |
 | `internal/app/chatstate.go` | Muting, group invitations, read receipts |
 | `internal/app/actions.go` | Unsend, friends, find by LINE ID, open chat, forward, link previews |
 | `internal/app/unread.go` | Unread counts and the page title |

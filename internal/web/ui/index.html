@@ -249,9 +249,6 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 #suggest button:hover, #suggest button.active { background: var(--bg3); }
 #suggest button.active { outline: 2px solid var(--accent); outline-offset: -2px; }
 #suggest img { width: 28px; height: 28px; object-fit: contain; }
-#suggest button.sticker { width: 48px; height: 48px; }
-#suggest button.sticker img { width: 44px; height: 44px; }
-#suggest .sep { flex: none; width: 1px; align-self: stretch; margin: 2px 4px; background: var(--line); }
 .chat .muted-icon { color: var(--fg2); font-size: 11px; flex: none; }
 .badge.invite { background: var(--bg3); color: var(--fg); }
 #conv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -524,7 +521,6 @@ function resetSession() {
   toggleStickers(false); toggleEmoji(false);
   $("messages").replaceChildren(el("div", "empty", "Select a chat"));
   stickerPacks = null; reactionOpts = null; lineEmojiPacks = null;
-  stickerSuggestCache.clear(); stickerSuggestOff = 0;
   membersCache.clear(); senderAvatars.clear(); linkPreviews.clear();
   for (const w of mediaEls.values()) {
     const v = w.querySelector && w.querySelector("[src^='blob:']");
@@ -1979,11 +1975,6 @@ const emojiKeywords = EMOJI_KEYWORDS.trim().split("\n").flatMap((line) => {
 let suggest = null;            // {start, end, items: [item], index} while the strip is shown
 let suggestDismissed = null;   // {before, start}: Escape hid the strip for this word
 let lineEmojiFailed = 0;       // when loading the LINE emoji for suggestions last failed
-// Sticker suggestions (experimental): owned stickers for the word, from
-// /api/stickers/suggest, after the emoji. The helper says when there are none
-// to be had (no sticker keywords at all); then it isn't asked for ten minutes.
-const stickerSuggestCache = new Map();  // folded word -> [{pack, sticker}]
-let stickerSuggestOff = 0, stickerSuggestTimer = null;
 
 function suggestOn() {
   try { return localStorage.getItem(SUGGEST_KEY) !== "0"; } catch (e) { return true; }
@@ -2061,8 +2052,6 @@ function updateSuggest() {
   // Unicode emoji first, but leave room for a few LINE emoji.
   const nLine = Math.min(line.length, SUGGEST_MAX - Math.min(uni.length, SUGGEST_MAX - 2));
   const items = [...uni.slice(0, SUGGEST_MAX - nLine), ...line.slice(0, nLine)];
-  const stickers = stickerSuggestions(w.word);
-  if (stickers) items.push(...stickers.map((x) => ({pack: x.pack, sticker: x.sticker})));
   if (!items.length) return hideSuggest();
   const same = suggest && suggest.start === w.start && suggest.end === w.end &&
     JSON.stringify(suggest.items) === JSON.stringify(items);
@@ -2070,43 +2059,16 @@ function updateSuggest() {
   renderSuggest();
 }
 
-// The owned stickers suggested for a word, if known; otherwise asks the helper
-// (shortly, if the word is still there) and returns null. Failures are silent.
-function stickerSuggestions(word) {
-  const q = fold(word);
-  if (stickerSuggestCache.has(q)) return stickerSuggestCache.get(q);
-  if (Date.now() - stickerSuggestOff < 600000) return null;
-  clearTimeout(stickerSuggestTimer);
-  stickerSuggestTimer = setTimeout(async () => {
-    const w = wordAtCaret($("text"));
-    if (!w || fold(w.word) !== q || !openChat) return;
-    try {
-      const r = await api("/api/stickers/suggest?q=" + encodeURIComponent(w.word));
-      if (!r.available) { stickerSuggestOff = Date.now(); return; }
-      stickerSuggestCache.set(q, (r.stickers || []).filter((x) => x && x.pack && x.sticker).slice(0, SUGGEST_MAX));
-      updateSuggest();
-    } catch (e) { /* no sticker suggestions */ }
-  }, 250);
-  return null;
-}
-
 function renderSuggest() {
   const strip = $("suggest");
   strip.replaceChildren();
   suggest.items.forEach((item, i) => {
-    if (item.sticker && i > 0 && !suggest.items[i - 1].sticker) strip.append(el("span", "sep"));
-    const b = el("button", (item.sticker ? "sticker " : "") + (i === suggest.index ? "active" : ""));
+    const b = el("button", i === suggest.index ? "active" : "");
     b.type = "button";
     b.tabIndex = -1;
     b.setAttribute("role", "option");
     b.setAttribute("aria-selected", String(i === suggest.index));
-    if (item.sticker) {
-      b.title = "Send this sticker";
-      const img = new Image();
-      img.alt = "Sticker";
-      img.src = stickerSrc(item.pack, item.sticker);
-      b.append(img);
-    } else if (item.u) {
+    if (item.u) {
       b.textContent = item.u;
       b.title = item.u;
     } else {
@@ -2122,7 +2084,7 @@ function renderSuggest() {
     strip.append(b);
   });
   strip.classList.remove("hidden");
-  const active = strip.querySelectorAll("button")[suggest.index];
+  const active = strip.children[suggest.index];
   if (active) active.scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
@@ -2133,24 +2095,12 @@ function hideSuggest() {
 }
 
 // Adds the chosen emoji after the typed word (with a space), keeping the word.
-// A sticker is sent at once and takes the word's place: the word is removed
-// from the draft (with the space before it at the end of the draft).
 function pickSuggest(i) {
   const input = $("text"), s = suggest, item = s && s.items[i];
   if (!item) return;
   hideSuggest();
   if (input.value.slice(s.start, s.end) !== s.word) return;
   input.focus();
-  if (item.sticker) {
-    let start = s.start;
-    if (s.end === input.value.length) while (start > 0 && /\s/.test(input.value[start - 1])) start--;
-    input.value = input.value.slice(0, start) + input.value.slice(s.end);
-    input.setSelectionRange(start, start);
-    autosize();
-    if (!input.value) pendingEmoji = [];
-    sendSticker(item.pack, item.sticker);
-    return;
-  }
   input.setSelectionRange(s.end, s.end);
   insertIntoDraft(" ");
   insertEmoji(item);
@@ -2165,10 +2115,7 @@ function suggestKey(e) {
       : (suggest.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
     renderSuggest();
   } else if (e.key === "Tab" && !e.shiftKey) {
-    // Tab picks the highlighted item, else the first emoji (never sends a sticker by itself).
-    const i = suggest.index >= 0 ? suggest.index : suggest.items.findIndex((x) => !x.sticker);
-    if (i < 0) return false;
-    pickSuggest(i);
+    pickSuggest(Math.max(suggest.index, 0));
   } else if (e.key === "Enter" && !e.shiftKey && suggest.index >= 0) {
     pickSuggest(suggest.index);
   } else if (e.key === "Escape") {
