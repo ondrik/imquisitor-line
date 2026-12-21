@@ -533,9 +533,9 @@ function setTitle(title) { if (title && document.title !== title) document.title
 // Forget the open chat and everything cached for the account, after logging
 // out here or being logged out (the next login may be another account).
 function resetSession() {
-  openChat = null; messages = []; reads = {}; loadingMessages = false;
+  openChat = null; messages = []; reads = {}; loadingMessages = false; loadFailed = false;
   older = {more: false, loading: false};
-  clearReply(); pendingMentions = []; pendingEmoji = []; closeMentionPick(); hideSuggest();
+  takeDraft(); drafts.clear();
   $("conv-header").classList.add("hidden");
   $("composer").classList.add("hidden");
   toggleStickers(false); toggleEmoji(false);
@@ -652,28 +652,37 @@ function renderChats() {
       const wasInvited = openChat.invited;
       openChat = c; $("conv-name").textContent = c.name;
       updateMuteBtn();
-      if (wasInvited && !c.invited) selectChat(c.id);
+      if (wasInvited && !c.invited) selectChat(c.id, true);
     }
   }
 }
 
 let loadingMessages = false;  // the open chat's first page is being fetched
-async function selectChat(id) {
+let loadFailed = false;       // and that failed
+// Opens a chat (again, with reload, e.g. after accepting its invitation).
+// Opening the chat that is already open only focuses the composer.
+async function selectChat(id, reload) {
   const chat = chats.find((c) => c.id === id);
   if (!chat) return;
+  if (!reload && openChat && openChat.id === id && !openChat.invited && !loadingMessages && !loadFailed) {
+    $("text").focus();
+    return;
+  }
   if (!openChat || openChat.id !== id) linkPreviews.clear();
+  if (openChat) {
+    const d = takeDraft();
+    if (d.text || d.reply) drafts.set(openChat.id, d); else drafts.delete(openChat.id);
+  }
+  showDraft(drafts.get(id));
+  drafts.delete(id);
   openChat = chat;
   messages = [];
   loadingMessages = true;
+  loadFailed = false;
   older = {more: false, loading: false};
   $("conv-header").classList.remove("hidden");
   $("composer").classList.remove("hidden");
   $("send-error").classList.add("hidden");
-  clearReply();
-  pendingMentions = [];
-  pendingEmoji = [];
-  closeMentionPick();
-  hideSuggest();
   renderUploads();
   $("conv-name").textContent = chat.name;
   avatarEl(chat, $("conv-avatar"));
@@ -704,7 +713,7 @@ async function selectChat(id) {
     if (older.more && box.scrollHeight <= box.clientHeight + 40) loadOlder();
     markRead();
   } catch (e) {
-    if (openChat && openChat.id === id) loadingMessages = false;
+    if (openChat && openChat.id === id) { loadingMessages = false; loadFailed = true; }
     $("messages").replaceChildren(el("div", "empty error", "Could not load messages: " + e.message));
   }
   $("text").focus();
@@ -1726,13 +1735,13 @@ async function renderEmojiPanel() {
 // Finds the inserted LINE emoji whose text is still in the draft (UTF-16
 // offsets, like mentions). Each inserted emoji matches one occurrence of its
 // text, scanning from the start; a text that was edited is sent as text.
-function emojiIn(text, mentions) {
+function emojiIn(text, mentions, picked = pendingEmoji) {
   const out = [], used = new Set();
   const free = (s, e) => !mentions.some((m) => s < m.end && e > m.start);
   for (let i = 0; i < text.length && out.length < MAX_SENT_EMOJI;) {
-    const k = pendingEmoji.findIndex((p, j) => !used.has(j) && text.startsWith(p.text, i) && free(i, i + p.text.length));
+    const k = picked.findIndex((p, j) => !used.has(j) && text.startsWith(p.text, i) && free(i, i + p.text.length));
     if (k < 0) { i++; continue; }
-    const p = pendingEmoji[k];
+    const p = picked[k];
     used.add(k);
     out.push({start: i, end: i + p.text.length, product: p.product, emoji: p.emoji});
     i += p.text.length;
@@ -2183,12 +2192,17 @@ function snippet(m) {
 function senderLabel(m) { return m.from_me ? "You" : (m.sender_name || ""); }
 
 function setReply(m) {
-  replyTarget = {chat: openChat.id, id: m.id};
-  const bar = $("reply-bar");
-  bar.querySelector(".rb-name").textContent = "Replying to " + senderLabel(m);
-  bar.querySelector(".rb-text").textContent = snippet(m);
-  bar.classList.remove("hidden");
+  showReply({chat: openChat.id, id: m.id, name: "Replying to " + senderLabel(m), text: snippet(m)});
   $("text").focus();
+}
+
+// Shows the reply bar for a target {chat, id, name, text}.
+function showReply(r) {
+  replyTarget = r;
+  const bar = $("reply-bar");
+  bar.querySelector(".rb-name").textContent = r.name;
+  bar.querySelector(".rb-text").textContent = r.text;
+  bar.classList.remove("hidden");
 }
 
 function clearReply() {
@@ -2295,11 +2309,11 @@ function pickMention(i) {
 }
 
 // Finds the picked "@Name"s still in the text (UTF-16 offsets, like LINE's).
-function mentionsIn(text) {
+function mentionsIn(text, picked = pendingMentions) {
   const out = [];
   const taken = (s, e) => out.some((m) => s < m.end && e > m.start);
   // Longer names first, so "@Ann Lee" wins over "@Ann".
-  for (const p of [...pendingMentions].sort((a, b) => b.name.length - a.name.length)) {
+  for (const p of [...picked].sort((a, b) => b.name.length - a.name.length)) {
     const needle = "@" + p.name;
     for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) {
       const end = i + needle.length;
@@ -2308,6 +2322,24 @@ function mentionsIn(text) {
     }
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+// The composer's draft: text, picked mentions and LINE emoji, reply target.
+// takeDraft returns it and empties the composer; showDraft puts one in.
+// Each chat keeps its own: drafts holds those of the chats not open.
+const drafts = new Map();  // chat id -> draft
+function takeDraft() {
+  const d = {text: $("text").value, mentions: pendingMentions, emoji: pendingEmoji, reply: replyTarget};
+  $("text").value = ""; pendingMentions = []; pendingEmoji = [];
+  clearReply(); closeMentionPick(); hideSuggest(); autosize();
+  return d;
+}
+function showDraft(d) {
+  $("text").value = d ? d.text : "";
+  pendingMentions = d ? d.mentions : [];
+  pendingEmoji = d ? d.emoji : [];
+  if (d && d.reply) showReply(d.reply); else clearReply();
+  closeMentionPick(); hideSuggest(); autosize();
 }
 
 async function send(e) {

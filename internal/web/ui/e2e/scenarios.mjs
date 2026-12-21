@@ -108,6 +108,81 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
+  // #50: a draft typed in one chat must not follow the user into another chat.
+  async draftcarry(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("secret for group");
+      await p.ev("selectChat('u2')");
+      await sleep(300);
+      const draft = await p.ev("document.getElementById('text').value");
+      t.expect(draft === "", `composer is empty in Ann's chat (got ${JSON.stringify(draft)})`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path === "/api/chats/u2/send");
+      t.expect(posts.length === 0, `nothing written for the group is sent to Ann (got ${JSON.stringify(posts.map((x) => x.body))})`);
+    } finally { await p.close(); }
+  },
+
+  // #50: each chat keeps its draft, with picked mentions and reply target,
+  // when the user switches away and back.
+  async draftback(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await p.ev(`document.querySelector('.m[data-id="1"] .reply-btn').click(); 1`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("@An");
+      await sleep(300);
+      t.need(await p.ev(visible("mention-list")), "mention list opens on @An");
+      await p.enter();
+      await p.type("hi");
+      await p.ev("selectChat('u2')");
+      t.expect(!(await p.ev(visible("reply-bar"))), "no reply bar in Ann's chat");
+      await p.ev("selectChat('g1')");
+      const st = await p.ev(`({draft: document.getElementById('text').value, mentions: pendingMentions.length, reply: replyTarget && replyTarget.id, bar: ${visible("reply-bar")}})`);
+      t.expect(st.draft === "@Ann hi" && st.mentions === 1 && st.reply === "1" && st.bar, `the group's draft is back (got ${JSON.stringify(st)})`);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path.endsWith("/send"));
+      const b = posts[0]?.body || {};
+      t.expect(posts.length === 1 && posts[0].path === "/api/chats/g1/send" && b.reply_to === "1" && b.mentions?.length === 1,
+        `sent to the group as a reply with the mention (got ${JSON.stringify(posts)})`);
+    } finally { await p.close(); }
+  },
+
+  // #50: clicking the already-open chat must not drop the picked mention.
+  async reclick(t) {
+    await reset(t);
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await sleep(300);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.type("@An");
+      await sleep(300);
+      t.need(await p.ev(visible("mention-list")), "mention list opens on @An");
+      await p.enter();
+      await p.type("look at this");
+      t.need((await p.ev("pendingMentions.length")) === 1, "one mention picked");
+      await p.ev(`[...document.querySelectorAll("#chats .chat")].find((c) => c.textContent.includes("Group")).click(); 1`);
+      await sleep(500);
+      await p.ev("document.getElementById('text').focus(); 1");
+      await p.enter();
+      await sleep(500);
+      const posts = (await t.ctl("/ctl/log")).posts.filter((x) => x.path === "/api/chats/g1/send");
+      const b = posts[0]?.body || {};
+      t.expect(posts.length === 1 && Array.isArray(b.mentions) && b.mentions.length === 1,
+        `sent with the mention (got ${JSON.stringify(posts.map((x) => x.body))})`);
+    } finally { await p.close(); }
+  },
+
   // The emoji panel: opens from the composer, inserts a Unicode emoji at the
   // caret and puts focus back in the draft; Escape and a click outside close it.
   async emojipanel(t) {
