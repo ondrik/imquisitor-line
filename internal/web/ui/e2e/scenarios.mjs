@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0&file=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -664,6 +664,33 @@ export const scenarios = {
       t.expect(!ids.includes("2"), `unsent message 2 is gone from the open chat (got ids ${JSON.stringify(ids)})`);
       t.expect(!(await p.ev(TEXT)).includes("old message 2"), "unsent message 2 is not rendered");
       t.expect((await p.ev(TEXT)).includes("just sent"), "the message just sent stays");
+    } finally { await p.close(); }
+  },
+
+  // #67: Save on a file card checks the file can be had, then lets
+  // IMquisitor save it; the page doesn't read the whole file into memory.
+  async filesave(t) {
+    await reset(t, "file=1");
+    const p = await t.launch();
+    try {
+      await p.ev(`window.__reads = 0; window.__saved = [];
+        for (const k of ["blob", "arrayBuffer", "text", "json", "formData"]) {
+          const o = Response.prototype[k];
+          Response.prototype[k] = function (...a) { if (this.url.includes("/api/media/")) __reads++; return o.apply(this, a); };
+        }
+        HTMLAnchorElement.prototype.click = function () { const u = new URL(this.href); __saved.push(u.pathname + u.search); }; 1`);
+      await p.ev("selectChat('g1')");
+      await sleep(300);
+      t.need(await p.ev(`!!document.querySelector('.m[data-id="3"] .file-card')`), "message 3 is a file card");
+      await p.ev(`document.querySelector('.m[data-id="3"] .file-card').dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true})); 1`);
+      let state = "";
+      for (let i = 0; i < 30 && state !== "Saved"; i++) {
+        await sleep(100);
+        state = await p.ev(`document.querySelector('.m[data-id="3"] .file-save').textContent`);
+      }
+      t.expect(state === "Saved", `the card says Saved (got ${JSON.stringify(state)})`);
+      t.expect(JSON.stringify(await p.ev("__saved")) === JSON.stringify(["/api/media/3?save=big.zip"]), `IMquisitor is asked to save /api/media/3?save=big.zip once (got ${JSON.stringify(await p.ev("__saved"))})`);
+      t.expect((await p.ev("__reads")) === 0, `the page doesn't read the file into memory (got ${await p.ev("__reads")} body reads)`);
     } finally { await p.close(); }
   },
 

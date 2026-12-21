@@ -8,7 +8,8 @@
 #   GET  /ctl/config?key=val...  msgdelay, readsdelay (ms), nmsgs, links (0/1), account (A/B),
 #                                mutedline (0/1: g1 is muted in the LINE app),
 #                                senddelay (ms), sendfail (0/1: /send answers 502),
-#                                hide (a message id /messages leaves out, as if unsent unnoticed)
+#                                hide (a message id /messages leaves out, as if unsent unnoticed),
+#                                file (0/1: message 3 is a file, served at /api/media/3)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
@@ -22,13 +23,14 @@ ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
 cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0,
-       "senddelay": 0, "sendfail": 0, "hide": 0}
+       "senddelay": 0, "sendfail": 0, "hide": 0, "file": 0}
 state = {"logged_in": True}
-log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0}
+log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0, "media": []}
 lock = threading.Lock()
 subs = []  # list of queue.Queue
 T0 = 1766230000000
 # A 1x1 PNG, for LINE emoji pictures (/api/sticon/...).
+FILE = bytes(4 << 20)  # the file of message 3 (with file=1)
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 def chats():
@@ -47,6 +49,8 @@ def msgs(chat):
         text = ("see https://example.com/page%d" % i) if cfg["links"] else ("old message %d" % i)
         out.append({"id": str(i), "chat": chat, "from": "u2" if i % 2 else "me", "from_me": i % 2 == 0,
                     "sender_name": "Ann" if i % 2 else "You", "time": T0 + i * 1000, "text": text})
+        if cfg["file"] and i == 3:
+            out[-1].update(text="[File]", placeholder=True, media={"kind": "file", "name": "big.zip", "size": len(FILE)})
     return [m for m in out if m["id"] != str(cfg["hide"])]
 
 def older(chat):
@@ -98,7 +102,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send({"dropped": len(subs)})
         if p == "/ctl/log": return self.send(log)
         if p == "/ctl/reset":
-            log.update(preview=0, messages=0, reads=0, posts=[]); return self.send(log)
+            log.update(preview=0, messages=0, reads=0, posts=[], media=[]); return self.send(log)
         if p == "/api/state": return self.send(status())
         if not state["logged_in"] and p not in ("/api/events",):
             return self.send({"error": "not logged in"}, code=409)
@@ -120,6 +124,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/emoji":
             return self.send([{"id": "p1", "name": "Smiles", "emoji": [{"id": "001", "text": "(smile)"}, {"id": "002", "text": "(emoji)"}]}])
         if p.startswith("/api/sticon/"): return self.send(PNG, "image/png")
+        if p.startswith("/api/media/"):
+            log["media"].append(self.path)
+            if p == "/api/media/3" and cfg["file"]:
+                extra = {"Content-Disposition": "attachment; filename=big.zip"} if "save" in q else {}
+                return self.send(FILE, "application/octet-stream", extra=extra)
+            return self.send({"error": "unknown media"}, code=404)
         if p == "/api/friends": return self.send([])
         if p == "/api/events":
             log["sse_connects"] += 1
