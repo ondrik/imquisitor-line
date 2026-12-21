@@ -390,3 +390,21 @@ func TestPreviewRetriedAfterNotLoggedIn(t *testing.T) {
 		t.Errorf("link preview stays empty after the token came back")
 	}
 }
+
+// #53: resuming a saved revision replays "I replied on the phone (t=1000),
+// then Bob wrote (t=2000)" on top of the counts loaded from the message boxes
+// (1 unread). Bob's message must stay unread.
+func TestReplayedOwnMessageKeepsLaterUnread(t *testing.T) {
+	a := newLoggedInApp(t)
+	// What loadChats builds from the boxes: last message 201 @2000, 1 unread.
+	a.chats["u2"] = &chatEntry{Chat: Chat{ID: "u2", Name: "Bob", LastTime: 2000}, lastMsgID: "201"}
+	a.unread.Reset(map[string]int{"u2": 1})
+	ctx := t.Context()
+	// Replay from the saved revision.
+	own := lineText("200", "uSelf", "u2", 1000)
+	a.handleOperation(ctx, nil, nil, line.Operation{Type: opSendMessage, Message: &own})
+	a.handleOperation(ctx, nil, nil, recvOp("201", "u2", 2000))
+	if got := a.unread.Get("u2"); got != 1 {
+		t.Errorf("unread after replay = %d, want 1 (201 came after my message)", got)
+	}
+}
