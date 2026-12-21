@@ -591,7 +591,7 @@ func (a *App) fetchImage(ctx context.Context, u string) ([]byte, string, error) 
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", line.UserAgent)
-	resp, err := a.http.Do(req)
+	resp, err := lineOnly(a.http).Do(req)
 	if err != nil {
 		return nil, "", err
 	}

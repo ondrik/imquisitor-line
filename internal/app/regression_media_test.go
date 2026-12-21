@@ -14,7 +14,9 @@ import (
 	"image/color"
 	"image/gif"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strconv"
 	"strings"
@@ -503,5 +505,56 @@ func TestFailedPlainUploadUnsendsMessage(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unsent") {
 		t.Errorf("error doesn't tell the message was unsent: %v", err)
+	}
+}
+
+// #63: a link-preview picture on a LINE host that redirects to a local
+// address must not make the helper fetch that local address.
+func TestLinkImageDoesNotFollowRedirectOffLINE(t *testing.T) {
+	var hits atomic.Int32
+	// Stands in for a service on the user's machine / LAN.
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write([]byte("\x89PNG\r\n\x1a\n")) // sniffs as image/png
+	}))
+	defer local.Close()
+	// Stands in for a LINE CDN host: /ok redirects to another LINE host,
+	// /evil is an open redirect to the local service.
+	lineSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/evil":
+			http.Redirect(w, r, local.URL+"/admin", http.StatusFound)
+		case "/ok":
+			http.Redirect(w, r, "https://profile.line-scdn.net/pic", http.StatusFound)
+		default:
+			w.Write([]byte("\x89PNG\r\n\x1a\nline"))
+		}
+	}))
+	defer lineSrv.Close()
+
+	// Route LINE's hosts to the fake LINE server.
+	tr := lineSrv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.ServerName = "example.com" // httptest cert is for example.com
+	lineAddr := lineSrv.Listener.Addr().String()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == "obs.line-scdn.net:443" || addr == "profile.line-scdn.net:443" {
+			addr = lineAddr
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	a := &App{media: newMediaStore(), http: &http.Client{Timeout: 20 * time.Second}}
+	a.http.Transport = tr // keep the app's client (and its redirect policy) as is
+
+	_, _, err := a.LinkImage(context.Background(), "https://obs.line-scdn.net/evil")
+	t.Logf("err=%v", err)
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("LinkImage followed a redirect to %s (local server hit %d times, err=%v)", local.URL, n, err)
+	}
+	if err == nil {
+		t.Error("LinkImage returned no error for a redirect off LINE's hosts")
+	}
+	// Redirects between LINE's hosts still work.
+	if data, _, err := a.LinkImage(context.Background(), "https://obs.line-scdn.net/ok"); err != nil || !bytes.HasSuffix(data, []byte("line")) {
+		t.Errorf("redirect within LINE's hosts: %q, %v", data, err)
 	}
 }
