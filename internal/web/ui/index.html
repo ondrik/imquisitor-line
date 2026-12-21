@@ -1027,7 +1027,10 @@ function fileCard(m) {
   const metaEl = text.lastChild, metaText = metaEl.textContent;
   let busy = false;
   // The helper must download and decrypt the file from LINE first: show that,
-  // and show its error instead of saving an error page as the file.
+  // and show its error instead of saving an error page as the file. The
+  // helper answers only once it has the whole file, and keeps it for the
+  // save request that follows, so the page doesn't read the body (up to
+  // 100 MB) it would throw away.
   card.onclick = async (e) => {
     e.preventDefault();
     if (busy) return;
@@ -1041,8 +1044,8 @@ function fileCard(m) {
         const data = await r.json().catch(() => ({}));
         throw new Error(data.error || "HTTP " + r.status);
       }
-      await r.blob();
-      // Now cached by the helper: let IMquisitor save it to ~/Downloads.
+      r.body?.cancel().catch(() => {});
+      // Let IMquisitor save it to ~/Downloads.
       const a = document.createElement("a");
       a.href = card.href;
       a.download = name;
