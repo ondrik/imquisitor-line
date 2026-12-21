@@ -37,6 +37,9 @@ Commands:
   url              print the URL to add to IMquisitor
   install-agent    macOS: run it at login instead (LaunchAgent)
   uninstall-agent  stop the helper and remove the LaunchAgent
+  debug suggest-dictionary
+                   ask LINE for its sticker suggestion dictionaries and save
+                   them for study (experimental; read-only)
 
 Flags:
 `)
@@ -120,6 +123,8 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 			fmt.Println("(copied to the clipboard)")
 		}
 		return nil
+	case "debug":
+		return debugCommand(st, flag.Arg(1))
 	case "uninstall-agent":
 		path, err := agent.Uninstall()
 		if err != nil {
