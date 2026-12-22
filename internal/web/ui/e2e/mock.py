@@ -9,7 +9,8 @@
 #                                mutedline (0/1: g1 is muted in the LINE app),
 #                                senddelay (ms), sendfail (0/1: /send answers 502),
 #                                hide (a message id /messages leaves out, as if unsent unnoticed),
-#                                file (0/1: message 3 is a file, served at /api/media/3)
+#                                file (0/1: message 3 is a file, served at /api/media/3),
+#                                msgfail (ms; >0: /messages of g1 answers 502 after msgdelay + msgfail)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
 #   GET  /ctl/drop               close all open SSE streams (EventSource reconnects)
@@ -23,7 +24,7 @@ ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
 cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0,
-       "senddelay": 0, "sendfail": 0, "hide": 0, "file": 0}
+       "senddelay": 0, "sendfail": 0, "hide": 0, "file": 0, "msgfail": 0}
 state = {"logged_in": True}
 log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0, "media": []}
 lock = threading.Lock()
@@ -111,7 +112,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if len(parts) == 5 and parts[2] == "chats":
             cid, what = parts[3], parts[4]
             if what == "messages":
-                log["messages"] += 1; time.sleep(cfg["msgdelay"] / 1000); return self.send(msgs(cid))
+                log["messages"] += 1; time.sleep(cfg["msgdelay"] / 1000)
+                if cfg["msgfail"] and cid == "g1":
+                    time.sleep(cfg["msgfail"] / 1000); return self.send({"error": "LINE said no"}, code=502)
+                return self.send(msgs(cid))
             if what == "reads":
                 log["reads"] += 1; time.sleep(cfg["readsdelay"] / 1000); return self.send({"u2": T0 + 10**6})
             if what == "older": return self.send(older(cid))
