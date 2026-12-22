@@ -661,6 +661,9 @@ let loadingMessages = false;  // the open chat's first page is being fetched
 let loadFailed = false;       // and that failed
 // Opens a chat (again, with reload, e.g. after accepting its invitation).
 // Opening the chat that is already open only focuses the composer.
+// Counts chat openings, so a load that finishes after the user opened another
+// chat (or the same one again) leaves the screen alone.
+let selectSeq = 0;
 async function selectChat(id, reload) {
   const chat = chats.find((c) => c.id === id);
   if (!chat) return;
@@ -676,6 +679,8 @@ async function selectChat(id, reload) {
   showDraft(drafts.get(id));
   drafts.delete(id);
   openChat = chat;
+  const seq = ++selectSeq;
+  const current = () => seq === selectSeq && openChat && openChat.id === id;
   messages = [];
   loadingMessages = true;
   loadFailed = false;
@@ -701,11 +706,11 @@ async function selectChat(id, reload) {
   // Now, not after the load: the user may have gone on to the search box.
   $("text").focus();
   api("/api/chats/" + encodeURIComponent(id) + "/reads").then((r) => {
-    if (openChat && openChat.id === id) { reads = r || {}; updateReads(); }
+    if (current()) { reads = r || {}; updateReads(); }
   }).catch(() => {});
   try {
     const msgs = await api("/api/chats/" + encodeURIComponent(id) + "/messages");
-    if (!openChat || openChat.id !== id) return;
+    if (!current()) return;
     // Keep live messages that arrived while the page was loading.
     const got = new Set(msgs.map((m) => m.id));
     messages = msgs.concat(messages.filter((m) => !got.has(m.id))).sort((a, b) => a.time - b.time);
@@ -716,7 +721,9 @@ async function selectChat(id, reload) {
     if (older.more && box.scrollHeight <= box.clientHeight + 40) loadOlder();
     markRead();
   } catch (e) {
-    if (openChat && openChat.id === id) { loadingMessages = false; loadFailed = true; }
+    if (!current()) return;
+    loadingMessages = false;
+    loadFailed = true;
     $("messages").replaceChildren(el("div", "empty error", "Could not load messages: " + e.message));
   }
 }

@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0&file=0");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0&file=0&msgfail=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -723,6 +723,27 @@ export const scenarios = {
       t.expect(JSON.stringify(ids.slice(-2)) === JSON.stringify(["1", "2"]), `messages end with [1, 2] after the load (got ${JSON.stringify(ids.slice(-5))})`);
       const text = await p.ev(TEXT);
       t.expect(text.includes("old message 1") && text.includes("NEW live message"), `both messages are shown (got ${JSON.stringify(text.slice(0, 120))})`);
+    } finally { await p.close(); }
+  },
+
+  // A chat whose first load fails after the user has gone on to another chat
+  // must not put its error into the chat that is open now.
+  async loadfailaway(t) {
+    await reset(t, "msgfail=1000&nmsgs=1");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1'); 1");
+      await sleep(200);
+      await p.ev("selectChat('u2'); 1");  // loads at once; g1 fails 800 ms later
+      await sleep(1500);
+      const text = await p.ev(TEXT);
+      t.expect(await p.ev("openChat.id") === "u2", "Ann's chat is open");
+      t.expect(!text.includes("Could not load"), `no error from the other chat (got ${JSON.stringify(text.slice(0, 120))})`);
+      t.expect(text.includes("old message 1"), `Ann's messages are shown (got ${JSON.stringify(text.slice(0, 120))})`);
+      // Opening the failed chat again shows its own error.
+      await p.ev("selectChat('g1'); 1");
+      await sleep(1300);
+      t.expect((await p.ev(TEXT)).includes("Could not load messages"), "the failed chat shows its error when opened");
     } finally { await p.close(); }
   },
 
