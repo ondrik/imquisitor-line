@@ -26,7 +26,15 @@ type PostInfo struct {
 	Kind  string `json:"kind"` // "note", "album" or "post"
 	Title string `json:"title,omitempty"`
 	Text  string `json:"text,omitempty"`
+	// Cut is true when Text is only the start of the post: LINE sends at
+	// most linePostPreviewLen characters of it.
+	Cut bool `json:"cut,omitempty"`
+	// URL opens the post in the LINE app (a https://line.me/ link).
+	URL string `json:"url,omitempty"`
 }
+
+// linePostPreviewLen is how much of a post's text LINE puts in the message.
+const linePostPreviewLen = 100
 
 // InlineEmoji is a LINE emoji inside a text message: Start and End are
 // UTF-16 offsets of its placeholder text, shown from /api/sticon.
@@ -135,8 +143,14 @@ func postOf(md map[string]string) *PostInfo {
 			p.Text = strings.TrimSpace(md["albumName"])
 		}
 	}
-	if r := []rune(p.Text); len(r) > 500 {
-		p.Text = string(r[:500]) + "…"
+	switch r := []rune(p.Text); {
+	case len(r) > 500:
+		p.Text, p.Cut = string(r[:500]), true
+	case len(r) >= linePostPreviewLen:
+		p.Cut = true
+	}
+	if u := strings.TrimSpace(md["postEndUrl"]); strings.HasPrefix(u, "https://line.me/") {
+		p.URL = u
 	}
 	return p
 }

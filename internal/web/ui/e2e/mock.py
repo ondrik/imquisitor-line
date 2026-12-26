@@ -10,6 +10,7 @@
 #                                senddelay (ms), sendfail (0/1: /send answers 502),
 #                                hide (a message id /messages leaves out, as if unsent unnoticed),
 #                                file (0/1: message 3 is a file, served at /api/media/3),
+#                                post (0/1: message 3 is a LINE post whose text LINE cut at 100 characters),
 #                                msgfail (ms; >0: /messages of g1 answers 502 after msgdelay + msgfail)
 #   GET  /ctl/state?logged_in=0|1
 #   POST /ctl/push               JSON event -> broadcast to all open SSE streams
@@ -24,7 +25,7 @@ ap.add_argument("--port", type=int, default=0)
 ap.add_argument("--html", default=os.path.join(HERE, "..", "index.html"))
 ARGS = ap.parse_args()
 cfg = {"msgdelay": 0, "readsdelay": 0, "nmsgs": 3, "links": 0, "account": "A", "mutedline": 0,
-       "senddelay": 0, "sendfail": 0, "hide": 0, "file": 0, "msgfail": 0}
+       "senddelay": 0, "sendfail": 0, "hide": 0, "file": 0, "msgfail": 0, "post": 0}
 state = {"logged_in": True}
 log = {"preview": 0, "messages": 0, "reads": 0, "posts": [], "sse_connects": 0, "media": []}
 lock = threading.Lock()
@@ -43,6 +44,8 @@ def chats():
                  "preview_emoji": [{"start": 11, "end": 22, "product": "p1", "emoji": "002"}]}]
     return [{"id": "z9", "name": "Other account chat", "last_time": T0, "preview": "B"}]
 
+POST_TEXT = "I'll check current guidance on feeding after a tongue-tie release, let-down, and latch pain, then pu"
+
 def msgs(chat):
     n = cfg["nmsgs"]
     out = []
@@ -52,6 +55,9 @@ def msgs(chat):
                     "sender_name": "Ann" if i % 2 else "You", "time": T0 + i * 1000, "text": text})
         if cfg["file"] and i == 3:
             out[-1].update(text="[File]", placeholder=True, media={"kind": "file", "name": "big.zip", "size": len(FILE)})
+        if cfg["post"] and i == 3:
+            out[-1].update(text="[Post]", placeholder=True, post={"kind": "post", "text": POST_TEXT, "cut": True,
+                                                                  "url": "https://line.me/R/group/home/posts/post?homeId=g1&postId=7"})
     return [m for m in out if m["id"] != str(cfg["hide"])]
 
 def older(chat):

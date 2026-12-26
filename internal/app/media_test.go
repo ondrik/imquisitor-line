@@ -176,3 +176,30 @@ func TestSetPreviewEmoji(t *testing.T) {
 		t.Fatalf("plain: %+v", c.PreviewEmoji)
 	}
 }
+
+// LINE sends only the first 100 characters of a post: the post says so,
+// links to the LINE app, and the chat list shows its start, not "[Post]".
+func TestPostPreviewCutAndLink(t *testing.T) {
+	long := "I'll check current guidance on feeding after a tongue-tie release, let-down, and latch pain, then pu"
+	p := postOf(map[string]string{"text": long, "postEndUrl": "https://line.me/R/group/home/posts/post?homeId=c1&postId=2"})
+	if !p.Cut || p.Text != long || p.URL != "https://line.me/R/group/home/posts/post?homeId=c1&postId=2" {
+		t.Fatalf("long post = %+v, want cut, same text and the line.me URL", p)
+	}
+	if p := postOf(map[string]string{"text": "short", "postEndUrl": "https://evil.example/x"}); p.Cut || p.URL != "" {
+		t.Fatalf("short post with a foreign URL = %+v, want not cut and no URL", p)
+	}
+	m := Message{Text: "[Post]", Placeholder: true, Post: &PostInfo{Kind: "post", Text: "Lunch\nat noon?"}}
+	if got := previewText(m); got != "Post: Lunch at noon?" {
+		t.Fatalf("previewText = %q, want %q", got, "Post: Lunch at noon?")
+	}
+	m.Post = &PostInfo{Kind: "album", Title: "Trip"}
+	m.FromMe = true
+	if got := previewText(m); got != "You: Album: Trip" {
+		t.Fatalf("previewText = %q, want %q", got, "You: Album: Trip")
+	}
+	m.Post = &PostInfo{Kind: "note", Text: long, Cut: true}
+	m.FromMe = false
+	if got := previewText(m); !strings.HasPrefix(got, "Note: I'll check") || !strings.HasSuffix(got, "…") {
+		t.Fatalf("previewText = %q, want the note's start, cut with …", got)
+	}
+}

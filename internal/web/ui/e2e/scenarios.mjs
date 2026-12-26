@@ -10,7 +10,7 @@ const TEXT = `document.getElementById("messages").innerText.replace(/\\s+/g, " "
 const visible = (id) => `(!document.getElementById(${JSON.stringify(id)}).classList.contains("hidden") && !!document.getElementById(${JSON.stringify(id)}).offsetParent)`;
 
 async function reset(t, config = "") {
-  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0&file=0&msgfail=0");
+  await t.ctl("/ctl/config?msgdelay=0&readsdelay=0&nmsgs=3&links=0&account=A&mutedline=0&senddelay=0&sendfail=0&hide=0&file=0&msgfail=0&post=0");
   await t.ctl("/ctl/state?logged_in=1");
   if (config) await t.ctl("/ctl/config?" + config);
   await t.ctl("/ctl/reset");
@@ -723,6 +723,21 @@ export const scenarios = {
       t.expect(JSON.stringify(ids.slice(-2)) === JSON.stringify(["1", "2"]), `messages end with [1, 2] after the load (got ${JSON.stringify(ids.slice(-5))})`);
       const text = await p.ev(TEXT);
       t.expect(text.includes("old message 1") && text.includes("NEW live message"), `both messages are shown (got ${JSON.stringify(text.slice(0, 120))})`);
+    } finally { await p.close(); }
+  },
+
+  // LINE sends only the start of a post: the card says so and links to it.
+  async postcut(t) {
+    await reset(t, "post=1");
+    const p = await t.launch();
+    try {
+      await p.ev("selectChat('g1')");
+      await sleep(300);
+      const card = await p.ev(`(document.querySelector('.m[data-id="3"] .card') || {}).innerText || ""`);
+      t.expect(card.includes("then pu…"), `the cut text ends with … (got ${JSON.stringify(card)})`);
+      t.expect(card.includes("rest is in the LINE app"), "the card says the rest is in the LINE app");
+      const href = await p.ev(`(document.querySelector('.m[data-id="3"] .card a.c-link') || {}).href || ""`);
+      t.expect(href.startsWith("https://line.me/R/group/home/posts/post"), `an "Open in LINE" link (got ${JSON.stringify(href)})`);
     } finally { await p.close(); }
   },
 

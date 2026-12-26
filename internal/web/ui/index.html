@@ -295,6 +295,7 @@ button.older { align-self: center; margin: 4px 0 8px; font-size: 12px; }
 .card .c-kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
 .card .c-title { font-weight: 600; }
 .card .c-text { font-size: 13px; opacity: .85; white-space: pre-wrap; }
+.card .c-note { font-size: 12px; opacity: .6; margin-top: 4px; }
 .card a.c-link, .card button.c-link { align-self: flex-start; font-size: 12px; margin-top: 4px; padding: 3px 9px; border-radius: 10px;
   background: rgba(127,127,127,.18); color: inherit; text-decoration: none; }
 .inline-emoji { width: 1.35em; height: 1.35em; vertical-align: -0.3em; }
@@ -1348,7 +1349,13 @@ function cardEl(m) {
     const kinds = {note: "📝 Note", album: "🖼 Album", post: "📣 Post"};
     card.append(el("div", "c-kind", kinds[m.post.kind] || "Post"));
     if (m.post.title) card.append(el("div", "c-title", m.post.title));
-    card.append(el("div", "c-text", m.post.text || "Open the LINE app to see it."));
+    card.append(el("div", "c-text", m.post.text ? m.post.text + (m.post.cut ? "…" : "") : "Open the LINE app to see it."));
+    if (m.post.cut) card.append(el("div", "c-note", "LINE sends only the start of a post; the rest is in the LINE app."));
+    if (m.post.url) {
+      const a = el("a", "c-link", "Open in LINE");
+      a.href = m.post.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      card.append(a);
+    }
   }
   return card;
 }
