@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/beeper/line/pkg/e2ee"
@@ -609,6 +611,16 @@ const previewLen = 80
 
 func previewText(m Message) string {
 	text := m.Text
+	if p := m.Post; p != nil {
+		// "Post: <its start>" rather than "[Post]".
+		text = map[string]string{"note": "Note", "album": "Album"}[p.Kind]
+		if text == "" {
+			text = "Post"
+		}
+		if t := cmp.Or(p.Title, p.Text); t != "" {
+			text += ": " + strings.Join(strings.Fields(t), " ")
+		}
+	}
 	if len([]rune(text)) > previewLen {
 		text = string([]rune(text)[:previewLen]) + "…"
 	}
