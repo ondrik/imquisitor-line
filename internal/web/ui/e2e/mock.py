@@ -56,8 +56,7 @@ def msgs(chat):
         if cfg["file"] and i == 3:
             out[-1].update(text="[File]", placeholder=True, media={"kind": "file", "name": "big.zip", "size": len(FILE)})
         if cfg["post"] and i == 3:
-            out[-1].update(text="[Post]", placeholder=True, post={"kind": "post", "text": POST_TEXT, "cut": True,
-                                                                  "url": "https://line.me/R/group/home/posts/post?homeId=g1&postId=7"})
+            out[-1].update(text="[Post]", placeholder=True, post={"kind": "post", "text": POST_TEXT, "cut": True})
     return [m for m in out if m["id"] != str(cfg["hide"])]
 
 def older(chat):

@@ -29,8 +29,6 @@ type PostInfo struct {
 	// Cut is true when Text is only the start of the post: LINE sends at
 	// most linePostPreviewLen characters of it.
 	Cut bool `json:"cut,omitempty"`
-	// URL opens the post in the LINE app (a https://line.me/ link).
-	URL string `json:"url,omitempty"`
 }
 
 // linePostPreviewLen is how much of a post's text LINE puts in the message.
@@ -148,9 +146,6 @@ func postOf(md map[string]string) *PostInfo {
 		p.Text, p.Cut = string(r[:500]), true
 	case len(r) >= linePostPreviewLen:
 		p.Cut = true
-	}
-	if u := strings.TrimSpace(md["postEndUrl"]); strings.HasPrefix(u, "https://line.me/") {
-		p.URL = u
 	}
 	return p
 }

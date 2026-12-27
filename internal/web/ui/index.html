@@ -1350,12 +1350,7 @@ function cardEl(m) {
     card.append(el("div", "c-kind", kinds[m.post.kind] || "Post"));
     if (m.post.title) card.append(el("div", "c-title", m.post.title));
     card.append(el("div", "c-text", m.post.text ? m.post.text + (m.post.cut ? "…" : "") : "Open the LINE app to see it."));
-    if (m.post.cut) card.append(el("div", "c-note", "LINE sends only the start of a post; the rest is in the LINE app."));
-    if (m.post.url) {
-      const a = el("a", "c-link", "Open in LINE");
-      a.href = m.post.url; a.target = "_blank"; a.rel = "noopener noreferrer";
-      card.append(a);
-    }
+    if (m.post.cut) card.append(el("div", "c-note", "LINE sends only the start of a post. To read all of it, click this post in the chat in the LINE app."));
   }
   return card;
 }
