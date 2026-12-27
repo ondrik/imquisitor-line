@@ -37,7 +37,6 @@ Commands:
   url              print the URL to add to IMquisitor
   install-agent    macOS: run it at login instead (LaunchAgent)
   uninstall-agent  stop the helper and remove the LaunchAgent
-  debug post [link]  check whether LINE hands out the full text of a post
 
 Flags:
 `)
@@ -121,9 +120,6 @@ func run(command, addr, dataDir string, debug bool, log zerolog.Logger) error {
 		}
 		fmt.Println("Removed", path)
 		return nil
-	}
-	if command == "debug" {
-		return debugCommand(st, flag.Arg(1), flag.Args()[min(2, flag.NArg()):])
 	}
 	usage()
 	return fmt.Errorf("unknown command %q", command)
