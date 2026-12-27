@@ -726,7 +726,7 @@ export const scenarios = {
     } finally { await p.close(); }
   },
 
-  // LINE sends only the start of a post: the card says so and links to it.
+  // LINE sends only the start of a post: the card says so and where to read it.
   async postcut(t) {
     await reset(t, "post=1");
     const p = await t.launch();
@@ -735,9 +735,9 @@ export const scenarios = {
       await sleep(300);
       const card = await p.ev(`(document.querySelector('.m[data-id="3"] .card') || {}).innerText || ""`);
       t.expect(card.includes("then pu…"), `the cut text ends with … (got ${JSON.stringify(card)})`);
-      t.expect(card.includes("rest is in the LINE app"), "the card says the rest is in the LINE app");
-      const href = await p.ev(`(document.querySelector('.m[data-id="3"] .card a.c-link') || {}).href || ""`);
-      t.expect(href.startsWith("https://line.me/R/group/home/posts/post"), `an "Open in LINE" link (got ${JSON.stringify(href)})`);
+      t.expect(card.includes("click this post in the chat in the LINE app"), "the card says where to read the rest");
+      const links = await p.ev(`document.querySelectorAll('.m[data-id="3"] .card a').length`);
+      t.expect(links === 0, `no link on the card (got ${links})`);
     } finally { await p.close(); }
   },
 

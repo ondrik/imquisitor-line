@@ -177,16 +177,17 @@ func TestSetPreviewEmoji(t *testing.T) {
 	}
 }
 
-// LINE sends only the first 100 characters of a post: the post says so,
-// links to the LINE app, and the chat list shows its start, not "[Post]".
-func TestPostPreviewCutAndLink(t *testing.T) {
+// LINE sends only the first 100 characters of a post: the post says so and
+// the chat list shows its start, not "[Post]". The post's line.me link is
+// not offered: it opens neither LINE for Mac nor the note on a phone.
+func TestPostPreviewCut(t *testing.T) {
 	long := "I'll check current guidance on feeding after a tongue-tie release, let-down, and latch pain, then pu"
 	p := postOf(map[string]string{"text": long, "postEndUrl": "https://line.me/R/group/home/posts/post?homeId=c1&postId=2"})
-	if !p.Cut || p.Text != long || p.URL != "https://line.me/R/group/home/posts/post?homeId=c1&postId=2" {
-		t.Fatalf("long post = %+v, want cut, same text and the line.me URL", p)
+	if !p.Cut || p.Text != long {
+		t.Fatalf("long post = %+v, want cut and the same text", p)
 	}
-	if p := postOf(map[string]string{"text": "short", "postEndUrl": "https://evil.example/x"}); p.Cut || p.URL != "" {
-		t.Fatalf("short post with a foreign URL = %+v, want not cut and no URL", p)
+	if p := postOf(map[string]string{"text": "short"}); p.Cut {
+		t.Fatalf("short post = %+v, want not cut", p)
 	}
 	m := Message{Text: "[Post]", Placeholder: true, Post: &PostInfo{Kind: "post", Text: "Lunch\nat noon?"}}
 	if got := previewText(m); got != "Post: Lunch at noon?" {
