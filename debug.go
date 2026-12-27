@@ -20,6 +20,11 @@ import (
 
 const (
 	gatewayHost = "https://line-chrome-gw.line-apps.com"
+	// mainHost is LINE's main server, where other unofficial clients reach
+	// the note gateway (/ext/note/nt/api/v57/); it is tried with the Chrome
+	// extension's own identity.
+	mainHost = "https://gw.line.naver.jp"
+	notePath = "/ext/note/nt/api/v57"
 	// timelineChannelID is the channel whose token the LINE Chrome extension
 	// sends with /api/timeline/ requests (X-Line-ChannelToken).
 	timelineChannelID = "1341209850"
@@ -129,27 +134,43 @@ func debugPost(st *store.Store, args []string) error {
 		}
 	}
 
-	params := url.Values{"homeId": {homeID}, "postId": {postID}}
-	withSource := url.Values{"homeId": {homeID}, "postId": {postID}, "sourceType": {"TALKROOM"}}
+	getPost := url.Values{"homeId": {homeID}, "postId": {postID}, "sourceType": {"TALKROOM"}}
+	listPosts := url.Values{"homeId": {homeID}, "sourceType": {"TALKROOM"}, "postLimit": {"20"}, "commentLimit": {"0"}, "likeLimit": {"0"}}
+	// The 0.1.19 probe showed that the gateway has no post calls under
+	// /api/timeline/ itself; these try the note gateway that other clients
+	// use, through the Chrome gateway (with and without the /api/timeline/
+	// prefix, as only that prefix carries the channel token) and on the main
+	// server.
 	tries := []struct {
+		main   bool
 		path   string
 		params url.Values
 	}{
-		{"/api/timeline/getPost", params},
-		{"/api/timeline/post", params},
-		{"/api/timeline/post/get", params},
-		{"/api/timeline/getPostDetail", params},
-		{"/api/timeline/getNote", params},
-		{"/api/timeline/note/get", params},
-		{"/api/timeline/mh/api/v57/post/get.json", withSource},
-		{"/api/timeline/api/v57/post/get.json", withSource},
-		{"/api/timeline/mh/api/v57/post/get.json", params},
+		{false, "/api/timeline" + notePath + "/post/get.json", getPost},
+		{false, notePath + "/post/get.json", getPost},
+		{false, "/api/timeline" + notePath + "/post/list.json", listPosts},
+		{false, notePath + "/post/list.json", listPosts},
+		{true, notePath + "/post/get.json", getPost},
+		{true, notePath + "/post/list.json", listPosts},
 	}
-	say("\nTrying to fetch the post:")
+	say("\nTrying to fetch the post from LINE's note service:")
 	found := false
 	for _, t := range tries {
-		status, text := get(t.path, t.params, signBody)
-		say("  %s: HTTP %d %s", t.path, status, short(text, 300))
+		var status int
+		var text string
+		where := "Chrome gateway"
+		if t.main {
+			where = "main server"
+			full := t.path + "?" + t.params.Encode()
+			var err error
+			if status, text, err = mainGet(ctx, token, channelToken, profile.Mid, full); err != nil {
+				text = err.Error()
+			}
+			text = redactAll(text)
+		} else {
+			status, text = get(t.path, t.params, signBody)
+		}
+		say("  %s %s: HTTP %d %s", where, t.path, status, short(text, 300))
 		if gatewayOK(status, text) {
 			found = true
 			if n := longestText(text); n > 0 {
@@ -229,12 +250,43 @@ func gatewayGet(ctx context.Context, token, channelToken, path, signBody string)
 	return resp.StatusCode, string(data), err
 }
 
-// gatewayOK reports whether the gateway answered {"message":"OK",...}.
+// mainGet sends a GET to LINE's main server with the Chrome extension's
+// own identity (the X-Line-Application the LINE library sends), the access
+// token and the timeline channel token.
+func mainGet(ctx context.Context, token, channelToken, mid, path string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mainHost+path, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("User-Agent", line.UserAgent)
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("X-Line-Application", "CHROMEOS\t"+line.ExtensionVersion+"\tChrome_OS")
+	req.Header.Set("X-Line-Access", token)
+	req.Header.Set("X-Line-ChannelToken", channelToken)
+	req.Header.Set("X-Line-Mid", mid)
+	req.Header.Set("X-LAL", "en_US")
+	req.Header.Set("X-LPV", "1")
+	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, string(data), err
+}
+
+// gatewayOK reports whether an answer is a success: the Chrome gateway's
+// {"message":"OK",...} or the note service's {"code":0,"result":{...}}.
 func gatewayOK(status int, text string) bool {
 	var v struct {
-		Message string `json:"message"`
+		Message string          `json:"message"`
+		Code    *int            `json:"code"`
+		Result  json.RawMessage `json:"result"`
 	}
-	return status == http.StatusOK && json.Unmarshal([]byte(text), &v) == nil && v.Message == "OK"
+	if status != http.StatusOK || json.Unmarshal([]byte(text), &v) != nil {
+		return false
+	}
+	return v.Message == "OK" || (v.Code != nil && *v.Code == 0 && len(v.Result) > 0 && string(v.Result) != "null")
 }
 
 // longestText returns the length in characters of the longest string in a
